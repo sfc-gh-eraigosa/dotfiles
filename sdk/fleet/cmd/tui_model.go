@@ -169,23 +169,25 @@ type tuiModel struct {
 	// single shared filter would let another host's line land between an
 	// advisory's continuation lines and break the fold. Lazily populated the
 	// same way m.warns and m.logColor are.
-	warnFilters   map[string]*histindex.WarnFilter
-	jobs          int // max concurrent background updates
-	running       int // slots in use
-	updateRef     string
-	plan          updplan.Plan                              // loaded ONCE at startup; the model never calls loadPlan itself
-	entry         updplan.Entry                             // plan.Entry(), computed once in newTUIModel — the plan never changes after startup
-	hasEntry      bool                                      // the plan has a run step to headline
-	entrySHA      string                                    // short commit `u` would deliver for the entry repo (resolveEntrySHA); "" = unknown
-	file          string                                    // the --file value the plan was loaded from, if any; re-passed to the interactive handoff's self-exec
-	repo          string                                    // the --repo value the plan/gff resolution used; re-passed to the interactive handoff's self-exec so a routed host resolves against the SAME checkout
-	self          func() (string, error)                    // resolves the executable path for the interactive handoff's self-exec; os.Executable in production, injected in tests
-	inHerdr       bool                                      // fleet itself runs in a herdr pane (HERDR_ENV=1): herdr refuses a nested client, so `S` explains instead
-	herdrMachines func(bin string) (map[string]bool, error) // saved herdr machines by ssh target (`herdr machine list --json`); injected in tests
-	herdrBin      func() string                             // resolves the LOCAL herdr client for the `S` attach; empty = not installed here. Injected in tests so the suite does not depend on the build host
-	ans           answers                                   // pre-supplied answers for this wave (memory-only credential)
-	ansField      answerField                               // cursor in the answer form
-	policy        bgPolicy                                  // standing lane policy from gff (bgPolicyFromFlags); the form never edits it
+	warnFilters    map[string]*histindex.WarnFilter
+	jobs           int // max concurrent background updates
+	running        int // slots in use
+	updateRef      string
+	plan           updplan.Plan                              // loaded ONCE at startup; the model never calls loadPlan itself
+	entry          updplan.Entry                             // plan.Entry(), computed once in newTUIModel — the plan never changes after startup
+	hasEntry       bool                                      // the plan has a run step to headline
+	entrySHA       string                                    // short commit `u` would deliver for the entry repo (resolveEntrySHA); "" = unknown
+	file           string                                    // the --file value the plan was loaded from, if any; re-passed to the interactive handoff's self-exec
+	repo           string                                    // the --repo value the plan/gff resolution used; re-passed to the interactive handoff's self-exec so a routed host resolves against the SAME checkout
+	self           func() (string, error)                    // resolves the executable path for the interactive handoff's self-exec; os.Executable in production, injected in tests
+	inHerdr        bool                                      // fleet itself runs in a herdr pane (HERDR_ENV=1): herdr refuses a nested client, so `S` explains instead
+	herdrMachines  func(bin string) (map[string]bool, error) // saved herdr machines by ssh target (`herdr machine list --json`); injected in tests
+	herdrServerOff func(alias string) (off, known bool)      // asks the host, through the model's runner, whether its herdr server is turned off (herdrServerOffVia); nil = never ask. Injected in tests
+	herdrAsking    string                                    // the host `S` is waiting on an answer from ("" = none): a second `S` is ignored until it comes, so one press is one handoff
+	herdrBin       func() string                             // resolves the LOCAL herdr client for the `S` attach; empty = not installed here. Injected in tests so the suite does not depend on the build host
+	ans            answers                                   // pre-supplied answers for this wave (memory-only credential)
+	ansField       answerField                               // cursor in the answer form
+	policy         bgPolicy                                  // standing lane policy from gff (bgPolicyFromFlags); the form never edits it
 
 	// reachability ladder — its own ownership set, same invariant as updating
 	waking map[string]bool
@@ -311,11 +313,14 @@ func newTUIModel(hosts []sshconf.Host, r runner.Runner, base Baseliner, now time
 		herdrBin:      func() string { return localHerdr(exec.LookPath, fileExists, os.Getenv("HOME")) },
 		inHerdr:       os.Getenv("HERDR_ENV") == "1",
 		herdrMachines: listHerdrMachines,
-		run:           r,
-		base:          base,
-		now:           now,
-		vp:            viewport{height: 20, width: 100},
-		spinner:       "⠋",
+		herdrServerOff: func(alias string) (bool, bool) {
+			return herdrServerOffVia(context.Background(), r, alias, herdrProbeTimeout)
+		},
+		run:     r,
+		base:    base,
+		now:     now,
+		vp:      viewport{height: 20, width: 100},
+		spinner: "⠋",
 	}
 	m.entry, m.hasEntry = plan.Entry()
 	m.localPowerSave = localPowerSaveIface
@@ -1776,6 +1781,28 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			log = strings.TrimSpace(e + " " + log)
 		}
 		return m, m.finishUpdate(msg.alias, log, msg.err)
+
+	case herdrProbeMsg:
+		if m.herdrAsking != msg.alias {
+			return m, nil // not the question in flight: nothing is waiting on it
+		}
+		m.herdrAsking, m.status = "", ""
+		switch {
+		case msg.off && msg.inHerdr:
+			m.status = fmt.Sprintf("%s: %s", msg.alias, herdrDisabledDetail)
+		case msg.off:
+			m.status = fmt.Sprintf("%s: its herdr server guard is in place (gff herdr.server.enabled=false there) — `s` for a plain ssh session", msg.alias)
+		case m.inFlight(msg.alias):
+			// an update took the host while it was being asked; same rule as the key
+			m.status = fmt.Sprintf("%s is being updated — try S again when it is done", msg.alias)
+		case m.cursor != msg.alias:
+			// the operator moved on while the host was thinking: do not grab the
+			// terminal for a row they are no longer on
+			m.status = fmt.Sprintf("%s answered after you moved on — S on its row to attach", msg.alias)
+		default:
+			return m, herdrHandoff(msg.bin, msg.alias, msg.inHerdr)
+		}
+		return m, nil
 
 	case execDoneMsg:
 		if msg.ssh {

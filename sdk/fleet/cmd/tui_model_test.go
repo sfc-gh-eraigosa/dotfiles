@@ -33,6 +33,10 @@ func testModel(aliases ...string) tuiModel {
 	// a herdr pane; pin it off so a test that wants the inside-herdr branch
 	// says so explicitly instead of inheriting it from whoever ran `go test`.
 	m.inHerdr = false
+	// `S` asks the host a question first when the model has a probe. The suite
+	// pins it off, like inHerdr, so a test that wants the question says so and
+	// every other `S` test is the plain handoff.
+	m.herdrServerOff = nil
 	return m
 }
 

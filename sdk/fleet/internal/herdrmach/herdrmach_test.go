@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -109,6 +111,88 @@ func TestAddArgvIsInertToMetacharacters(t *testing.T) {
 	for _, a := range got {
 		if a == "sh" || a == "-c" {
 			t.Fatalf("argv goes through a shell: %q", got)
+		}
+	}
+}
+
+// The probe must carry the exact marker install_herdr.sh writes; if the two
+// drift apart every disabled host reads as enabled again.
+func TestServerOffProbeCarriesTheInstallersMarker(t *testing.T) {
+	script, err := os.ReadFile("../../../../opt/scripts/system/install_herdr.sh")
+	if errors.Is(err, os.ErrNotExist) {
+		t.Skip("install_herdr.sh is not beside this module (built outside the dotfiles tree)")
+	}
+	if err != nil {
+		t.Fatalf("install_herdr.sh: %v", err)
+	}
+	if !strings.Contains(string(script), `GUARD_MARKER="`+ServerGuardMarker+`"`) {
+		t.Fatalf("install_herdr.sh no longer writes the marker %q", ServerGuardMarker)
+	}
+	if !strings.Contains(ServerOffProbe(), `"`+ServerGuardMarker+`"`) {
+		t.Fatalf("probe does not look for the marker: %s", ServerOffProbe())
+	}
+	if strings.ContainsAny(ServerGuardMarker, "'\"$`\\") {
+		t.Fatal("the marker must stay free of shell metacharacters; the probe sits inside single and double quotes")
+	}
+}
+
+func TestParseServerOff(t *testing.T) {
+	for _, c := range []struct {
+		name, out  string
+		off, known bool
+	}{
+		{"off", "herdr-server=off\n", true, true},
+		{"on", "herdr-server=on\n", false, true},
+		{"after a login banner", "Welcome to the box\n  herdr-server=off  \n", true, true},
+		{"empty", "", false, false},
+		{"banner only", "Welcome to the box\n", false, false},
+	} {
+		off, known := ParseServerOff(c.out)
+		if off != c.off || known != c.known {
+			t.Errorf("%s: got off=%v known=%v, want off=%v known=%v", c.name, off, known, c.off, c.known)
+		}
+	}
+}
+
+// The probe is real shell: run it against a home with a guard, a link and nothing.
+func TestServerOffProbeRunsUnderSh(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	run := func(home string) string {
+		c := exec.Command(sh, "-c", ServerOffProbe())
+		c.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+		out, err := c.Output()
+		if err != nil {
+			t.Fatalf("probe failed: %v", err)
+		}
+		return string(out)
+	}
+	guarded, plain, bare := t.TempDir(), t.TempDir(), t.TempDir()
+	for _, h := range []string{guarded, plain} {
+		if err := os.MkdirAll(filepath.Join(h, ".local", "bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(guarded, ".local", "bin", "herdr"), []byte("#!/bin/sh\n# "+ServerGuardMarker+" (x)\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plain, ".local", "bin", "herdr"), []byte("\x7fELF not a guard"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// a LINK to a file with the marker is not the installer's guard (is_remote_guard)
+	linked := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(linked, ".local", "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(guarded, ".local", "bin", "herdr"), filepath.Join(linked, ".local", "bin", "herdr")); err != nil {
+		t.Fatal(err)
+	}
+	for home, want := range map[string]bool{guarded: true, plain: false, bare: false, linked: false} {
+		off, known := ParseServerOff(run(home))
+		if !known || off != want {
+			t.Errorf("home %s: off=%v known=%v, want off=%v known=true", home, off, known, want)
 		}
 	}
 }

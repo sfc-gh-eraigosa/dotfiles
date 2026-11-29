@@ -146,13 +146,22 @@ fleet herdr sync                  # add the missing ones (herdr may prompt)
 fleet herdr sync pi-01 --json     # one host, machine-readable
 ```
 
-Each host reports `already`, `saved`, `needs-approval` or `failed`
+Each host reports `already`, `saved`, `disabled`, `needs-approval` or `failed`
 (`would-add` under `--dry-run`). herdr can prompt before preparing a remote
 install, so without a terminal nothing is added and the exact
 `herdr machine add <alias> --label <alias>` to run is printed. It only ever
 adds — machines are never removed or renamed. Exits non-zero when any host is
-`needs-approval` or `failed`. The tui's `S` key does the same for one host from
-inside a herdr pane.
+`needs-approval` or `failed`. A host whose herdr server is turned off (`gff set
+herdr.server.enabled false` there; `install_herdr.sh` leaves a guard at its
+`~/.local/bin/herdr`) reports `disabled` and is left alone: its guard would
+refuse the server `herdr machine add` needs. fleet asks every unsaved host at once (one
+unattended command each, given up on after 10 s); one that does not answer is
+treated as before. The tui's `S` key does the same for one host from
+inside a herdr pane, and outside one it explains instead of starting a client
+the guard would refuse. The question is asked under `--dry-run` too (nothing is
+added). fleet looks for the guard at the installer's default path,
+`~/.local/bin/herdr`: a host installed with `HERDR_REMOTE_LINK` set elsewhere
+reads as enabled, and so does one that takes longer than 10 s to answer.
 
 ### `fleet tui`
 
@@ -216,7 +225,7 @@ fleet tui --update-ref feature/x         # update targets that ref instead of ma
 | `w` | wake the selection (or the cursor host) — rows tick `waking ⠋` |
 | `F` | forget the remembered answers (including the saved preferences) |
 | `s` | ssh to the cursor host (once is enough to prime a password-auth host) |
-| `S` | attach the cursor host's **herdr** through the local client (`herdr --remote <alias>`) — copies land on *this* machine's clipboard, which a plain `s` session over ssh cannot do (see [docs/macos-keys.md](../../docs/macos-keys.md), "herdr over SSH"); needs a herdr installed here. Inside a herdr pane the client refuses to nest, so `S` instead saves the host as a herdr **machine** (`herdr machine add <alias> --label <alias>`, once — already-saved hosts are skipped) and the status line says `prefix+w` to switch the herdr you already have open to it |
+| `S` | attach the cursor host's **herdr** through the local client (`herdr --remote <alias>`) — copies land on *this* machine's clipboard, which a plain `s` session over ssh cannot do (see [docs/macos-keys.md](../../docs/macos-keys.md), "herdr over SSH"); needs a herdr installed here. Inside a herdr pane the client refuses to nest, so `S` instead saves the host as a herdr **machine** (`herdr machine add <alias> --label <alias>`, once — already-saved hosts are skipped) and the status line says `prefix+w` to switch the herdr you already have open to it. Before either, `S` asks the host whether its herdr server is turned off (`gff herdr.server.enabled=false` there) and says so on the status line instead of attaching; the status line shows `asking <host>…` while it waits, and a second `S` is ignored until the answer comes |
 | `T` | **trust** a host whose SSH host key changed — runs `fleet trust` (compare fingerprints, type the alias) |
 | `A` | **authorize** your public key on a host that refuses it and takes a password — runs `ssh-copy-id`. A keys-only host is not offered `A` (there is no password to log in with); its status line names `fleet keys enroll` instead |
 | `p` / `P` | pull ssh config FROM / push it TO the cursor host (`fleet config pull\|push`) |

@@ -5,9 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/fleet/internal/herdrmach"
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/fleet/internal/sshconf"
@@ -263,5 +267,129 @@ func TestSyncAlreadyDetailFallsBackToTarget(t *testing.T) {
 	_ = runHerdrSync(context.Background(), d, []string{"saved"}, false, false, &out)
 	if !strings.Contains(out.String(), "saved as saved") {
 		t.Fatalf("got:\n%s", out.String())
+	}
+}
+
+// A host whose operator turned its herdr server off is reported as disabled:
+// never added, never a failure, with or without a terminal, and in a dry run.
+func TestSyncLeavesAHostWithItsServerTurnedOffAlone(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		tty, dryRun bool
+	}{{"with a terminal", true, false}, {"without a terminal", false, false}, {"dry run", true, true}} {
+		d, _, adds := syncFixture(c.tty)
+		var (
+			mu    sync.Mutex // hosts are asked concurrently
+			asked []string
+		)
+		d.serverOff = func(_ context.Context, alias string) (bool, bool) {
+			mu.Lock()
+			asked = append(asked, alias)
+			mu.Unlock()
+			return alias == "fresh", true
+		}
+		var out bytes.Buffer
+		if err := runHerdrSync(context.Background(), d, nil, c.dryRun, false, &out); err != nil {
+			t.Fatalf("%s: a disabled host must not fail the sync: %v\n%s", c.name, err, out.String())
+		}
+		if len(*adds) != 0 {
+			t.Fatalf("%s: ran machine add for a disabled host: %q", c.name, *adds)
+		}
+		got := out.String()
+		if !strings.Contains(got, "fresh") || !strings.Contains(got, herdrDisabled) || !strings.Contains(got, "guard is in place") || !strings.Contains(got, "herdr.server.enabled=false") {
+			t.Fatalf("%s: output must report fresh as disabled and name the flag:\n%s", c.name, got)
+		}
+		if strings.Contains(got, "herdr machine add") {
+			t.Fatalf("%s: no add command may be suggested for a disabled host:\n%s", c.name, got)
+		}
+		// only the host that would be added is asked: not this machine, not
+		// one outside the fleet, not one already saved (no ssh for those)
+		sort.Strings(asked)
+		if strings.Join(asked, ",") != "fresh" {
+			t.Fatalf("%s: probed %q, want only fresh", c.name, asked)
+		}
+	}
+}
+
+// A host that does not answer the question is treated as before: the add is
+// attempted (or its command printed), never silently skipped.
+func TestSyncAddsWhenTheServerStateIsUnknown(t *testing.T) {
+	d, _, adds := syncFixture(true)
+	d.serverOff = func(context.Context, string) (bool, bool) { return true, false } // "off" but not known: must be ignored
+	var out bytes.Buffer
+	if err := runHerdrSync(context.Background(), d, nil, false, false, &out); err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+	if len(*adds) != 1 || (*adds)[0][3] != "fresh" {
+		t.Fatalf("an unanswered probe must not stop the add, got %q", *adds)
+	}
+	d, _, adds = syncFixture(true)
+	d.serverOff = nil // a caller with no probe behaves as before
+	if err := runHerdrSync(context.Background(), d, nil, false, false, &out); err != nil || len(*adds) != 1 {
+		t.Fatalf("no probe: err=%v adds=%q", err, *adds)
+	}
+}
+
+// Naming a disabled host is still answered with "disabled", and --json carries it.
+func TestSyncNamedDisabledHostInJSON(t *testing.T) {
+	d, _, adds := syncFixture(true)
+	d.serverOff = func(context.Context, string) (bool, bool) { return true, true }
+	var out bytes.Buffer
+	if err := runHerdrSync(context.Background(), d, []string{"fresh"}, false, true, &out); err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+	var rows []herdrSyncResult
+	if err := json.Unmarshal(out.Bytes(), &rows); err != nil {
+		t.Fatalf("json: %v\n%s", err, out.String())
+	}
+	if len(rows) != 1 || rows[0].Host != "fresh" || rows[0].Result != herdrDisabled || len(*adds) != 0 {
+		t.Fatalf("rows=%+v adds=%q", rows, *adds)
+	}
+}
+
+// Many hosts are asked a few at a time, never all at once, and a cancelled
+// sync (ctrl-c) reaches the questions still out.
+func TestSyncAsksAFewHostsAtATimeAndPassesItsContext(t *testing.T) {
+	d, _, _ := syncFixture(true)
+	var hosts []sshconf.Host
+	for i := 0; i < 3*herdrProbeJobs; i++ {
+		hosts = append(hosts, sshconf.Host{Alias: fmt.Sprintf("h%02d", i), Fleet: true})
+	}
+	d.allHosts = func() ([]sshconf.Host, error) { return hosts, nil }
+	type key struct{}
+	ctx := context.WithValue(context.Background(), key{}, "the sync's own context")
+	var (
+		mu           sync.Mutex
+		now, highest int
+		wrongCtx     bool
+	)
+	d.serverOff = func(c context.Context, _ string) (bool, bool) {
+		mu.Lock()
+		now++
+		if now > highest {
+			highest = now
+		}
+		if c.Value(key{}) == nil {
+			wrongCtx = true
+		}
+		mu.Unlock()
+		time.Sleep(2 * time.Millisecond)
+		mu.Lock()
+		now--
+		mu.Unlock()
+		return true, true
+	}
+	var out bytes.Buffer
+	if err := runHerdrSync(ctx, d, nil, true, false, &out); err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+	if highest > herdrProbeJobs {
+		t.Fatalf("%d hosts were asked at once, the bound is %d", highest, herdrProbeJobs)
+	}
+	if wrongCtx {
+		t.Fatal("a probe did not get the sync's context, so ctrl-c could not reach it")
+	}
+	if got := strings.Count(out.String(), herdrDisabled); got != len(hosts) {
+		t.Fatalf("want every host reported disabled, got %d of %d:\n%s", got, len(hosts), out.String())
 	}
 }
