@@ -5,9 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/fleet/internal/herdrmach"
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/fleet/internal/sshconf"
@@ -274,9 +278,14 @@ func TestSyncLeavesAHostWithItsServerTurnedOffAlone(t *testing.T) {
 		tty, dryRun bool
 	}{{"with a terminal", true, false}, {"without a terminal", false, false}, {"dry run", true, true}} {
 		d, _, adds := syncFixture(c.tty)
-		var asked []string
-		d.serverOff = func(alias string) (bool, bool) {
+		var (
+			mu    sync.Mutex // hosts are asked concurrently
+			asked []string
+		)
+		d.serverOff = func(_ context.Context, alias string) (bool, bool) {
+			mu.Lock()
 			asked = append(asked, alias)
+			mu.Unlock()
 			return alias == "fresh", true
 		}
 		var out bytes.Buffer
@@ -295,6 +304,7 @@ func TestSyncLeavesAHostWithItsServerTurnedOffAlone(t *testing.T) {
 		}
 		// only the host that would be added is asked: not this machine, not
 		// one outside the fleet, not one already saved (no ssh for those)
+		sort.Strings(asked)
 		if strings.Join(asked, ",") != "fresh" {
 			t.Fatalf("%s: probed %q, want only fresh", c.name, asked)
 		}
@@ -305,7 +315,7 @@ func TestSyncLeavesAHostWithItsServerTurnedOffAlone(t *testing.T) {
 // attempted (or its command printed), never silently skipped.
 func TestSyncAddsWhenTheServerStateIsUnknown(t *testing.T) {
 	d, _, adds := syncFixture(true)
-	d.serverOff = func(string) (bool, bool) { return true, false } // "off" but not known: must be ignored
+	d.serverOff = func(context.Context, string) (bool, bool) { return true, false } // "off" but not known: must be ignored
 	var out bytes.Buffer
 	if err := runHerdrSync(context.Background(), d, nil, false, false, &out); err != nil {
 		t.Fatalf("sync failed: %v", err)
@@ -323,7 +333,7 @@ func TestSyncAddsWhenTheServerStateIsUnknown(t *testing.T) {
 // Naming a disabled host is still answered with "disabled", and --json carries it.
 func TestSyncNamedDisabledHostInJSON(t *testing.T) {
 	d, _, adds := syncFixture(true)
-	d.serverOff = func(string) (bool, bool) { return true, true }
+	d.serverOff = func(context.Context, string) (bool, bool) { return true, true }
 	var out bytes.Buffer
 	if err := runHerdrSync(context.Background(), d, []string{"fresh"}, false, true, &out); err != nil {
 		t.Fatalf("sync failed: %v", err)
@@ -334,5 +344,52 @@ func TestSyncNamedDisabledHostInJSON(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].Host != "fresh" || rows[0].Result != herdrDisabled || len(*adds) != 0 {
 		t.Fatalf("rows=%+v adds=%q", rows, *adds)
+	}
+}
+
+// Many hosts are asked a few at a time, never all at once, and a cancelled
+// sync (ctrl-c) reaches the questions still out.
+func TestSyncAsksAFewHostsAtATimeAndPassesItsContext(t *testing.T) {
+	d, _, _ := syncFixture(true)
+	var hosts []sshconf.Host
+	for i := 0; i < 3*herdrProbeJobs; i++ {
+		hosts = append(hosts, sshconf.Host{Alias: fmt.Sprintf("h%02d", i), Fleet: true})
+	}
+	d.allHosts = func() ([]sshconf.Host, error) { return hosts, nil }
+	type key struct{}
+	ctx := context.WithValue(context.Background(), key{}, "the sync's own context")
+	var (
+		mu           sync.Mutex
+		now, highest int
+		wrongCtx     bool
+	)
+	d.serverOff = func(c context.Context, _ string) (bool, bool) {
+		mu.Lock()
+		now++
+		if now > highest {
+			highest = now
+		}
+		if c.Value(key{}) == nil {
+			wrongCtx = true
+		}
+		mu.Unlock()
+		time.Sleep(2 * time.Millisecond)
+		mu.Lock()
+		now--
+		mu.Unlock()
+		return true, true
+	}
+	var out bytes.Buffer
+	if err := runHerdrSync(ctx, d, nil, true, false, &out); err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+	if highest > herdrProbeJobs {
+		t.Fatalf("%d hosts were asked at once, the bound is %d", highest, herdrProbeJobs)
+	}
+	if wrongCtx {
+		t.Fatal("a probe did not get the sync's context, so ctrl-c could not reach it")
+	}
+	if got := strings.Count(out.String(), herdrDisabled); got != len(hosts) {
+		t.Fatalf("want every host reported disabled, got %d of %d:\n%s", got, len(hosts), out.String())
 	}
 }

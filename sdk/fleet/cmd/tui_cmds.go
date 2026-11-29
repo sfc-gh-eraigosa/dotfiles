@@ -969,3 +969,15 @@ func (m tuiModel) herdrProbeThenHandoff(bin, alias string, inHerdr bool) tea.Cmd
 		return herdrProbeMsg{alias: alias, bin: bin, inHerdr: inHerdr, off: known && off}
 	}
 }
+
+// herdrAsk starts the question and says so on the status line: the answer
+// can take seconds from a sleeping host, and a silent key gets pressed twice.
+// With no probe there is nothing to wait for, and it is the handoff itself.
+func (m tuiModel) herdrAsk(bin, alias string, inHerdr bool) (tuiModel, tea.Cmd) {
+	if m.herdrServerOff == nil {
+		return m, herdrHandoff(bin, alias, inHerdr)
+	}
+	m.herdrAsking = alias
+	m.status = fmt.Sprintf("asking %s whether its herdr server is on…", alias)
+	return m, m.herdrProbeThenHandoff(bin, alias, inHerdr)
+}

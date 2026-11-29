@@ -551,6 +551,12 @@ func routeNormal(m tuiModel, k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// the clipboard and a copy never reaches this terminal; herdr --remote
 		// runs the client here instead, so the same guard as `s` applies and
 		// the only extra failure is a missing local client.
+		if m.herdrAsking != "" {
+			// one press, one handoff: a second S while a host is being asked
+			// would queue a second client behind the first
+			m.status = fmt.Sprintf("still asking %s whether its herdr server is on…", m.herdrAsking)
+			return m, nil
+		}
 		if m.cursor != "" && !m.inFlight(m.cursor) {
 			bin := m.herdrBin()
 			if bin == "" {
@@ -574,12 +580,12 @@ func routeNormal(m tuiModel, k tea.KeyMsg) (tea.Model, tea.Cmd) {
 					m.status = fmt.Sprintf("%s is already saved in herdr — prefix+w to switch to it", m.cursor)
 					return m, nil
 				}
-				return m, m.herdrProbeThenHandoff(bin, m.cursor, true)
+				return m.herdrAsk(bin, m.cursor, true)
 			}
 			// Either way the host is asked first whether its herdr server is
 			// turned off: its guard would refuse the client, so say why instead
 			// of handing the terminal to a refusal (herdrProbeMsg).
-			return m, m.herdrProbeThenHandoff(bin, m.cursor, false)
+			return m.herdrAsk(bin, m.cursor, false)
 		}
 	case "p", "P":
 		// Config transfer is ONE-WAY and the direction is the keystroke: `p`

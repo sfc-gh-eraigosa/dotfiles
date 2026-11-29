@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"os/exec"
 	"strings"
@@ -10,6 +11,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/fleet/internal/runner"
+	"github.com/sfc-gh-eraigosa/dotfiles/sdk/fleet/internal/updplan"
+	"github.com/sfc-gh-eraigosa/dotfiles/sdk/fleet/pkg/provider"
 )
 
 // --- S: attach to the host's herdr session from the dashboard --------------
@@ -269,10 +272,15 @@ func TestShiftSAsksTheHostOffTheUIThreadThenHandsOff(t *testing.T) {
 		t.Fatal("the probe ran inside the key handler; it would freeze the dashboard on a stalled host")
 	default:
 	}
-	if cmd == nil || mm.status != "" {
-		t.Fatalf("S must return the probe command and no notice yet (status %q)", mm.status)
+	if cmd == nil || !strings.Contains(mm.status, "asking a ") {
+		t.Fatalf("S must return the probe command and say it is asking (status %q)", mm.status)
 	}
-	next, handoff := mm.Update(cmd())
+	// a second S while the first is out is ignored: one press, one handoff
+	again, second := send(mm, "S")
+	if second != nil || !strings.Contains(again.status, "still asking a") {
+		t.Fatalf("a second S must not queue a second handoff (cmd=%v, status %q)", second != nil, again.status)
+	}
+	next, handoff := again.Update(cmd())
 	if handoff == nil || next.(tuiModel).status != "" {
 		t.Fatalf("a host that says its server is on must be handed off (status %q)", next.(tuiModel).status)
 	}
@@ -300,10 +308,10 @@ func TestShiftSProbesOnlyWhenItWouldHandOff(t *testing.T) {
 	}
 }
 
-// The suite's model asks through its fake runner: no socket is ever opened,
-// and a fake that says nothing reads as "not known".
-func TestTestModelProbesThroughItsFakeRunner(t *testing.T) {
-	m := testModel("a")
+// The model the constructor builds asks through ITS runner: with the suite's
+// fake no socket is opened, and a fake that says nothing reads as "not known".
+func TestModelProbesThroughItsOwnRunner(t *testing.T) {
+	m := newTUIModel(hosts("a"), runner.Fake{}, fakeBaseline{head: "abc"}, testNow, "main", 2, updplan.Default())
 	if off, known := m.herdrServerOff("a"); off || known {
 		t.Fatalf("a silent fake runner must read as not known, got off=%v known=%v", off, known)
 	}
@@ -321,7 +329,7 @@ func (b blockingRunner) Run(string, ...string) (string, error) {
 }
 
 func TestHerdrServerOffVia(t *testing.T) {
-	ask := func(f runner.Fake) (bool, bool) { return herdrServerOffVia(f, "h", time.Second) }
+	ask := func(f runner.Fake) (bool, bool) { return herdrServerOffVia(context.Background(), f, "h", time.Second) }
 	if off, known := ask(runner.Fake{Out: map[string]string{"h": "herdr-server=off"}}); !off || !known {
 		t.Fatalf("off: got off=%v known=%v", off, known)
 	}
@@ -335,10 +343,72 @@ func TestHerdrServerOffVia(t *testing.T) {
 	b := blockingRunner{release: make(chan struct{})}
 	defer close(b.release)
 	start := time.Now()
-	if off, known := herdrServerOffVia(b, "h", 50*time.Millisecond); off || known {
+	if off, known := herdrServerOffVia(context.Background(), b, "h", 50*time.Millisecond); off || known {
 		t.Fatalf("a stalled host must be not known, got off=%v known=%v", off, known)
 	}
 	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("the probe waited %v on a stalled host", took)
+	}
+}
+
+// The operator moved to another row while the host was thinking: its answer
+// must not grab the terminal for a row they are no longer on.
+func TestShiftSAnswerAfterTheCursorMovedDoesNotHandOff(t *testing.T) {
+	m := testModel("a", "b")
+	m.cursor = "a"
+	m.herdrBin = func() string { return "/h/opt/bin/herdr" }
+	m.herdrServerOff = func(string) (bool, bool) { return false, true }
+	mm, cmd := send(m, "S")
+	mm.cursor = "b"
+	next, handoff := mm.Update(cmd())
+	got := next.(tuiModel)
+	if handoff != nil {
+		t.Fatal("the answer for a row the cursor left must not hand the terminal over")
+	}
+	if !strings.HasPrefix(got.status, "a answered") || got.herdrAsking != "" {
+		t.Fatalf("status %q, still asking %q", got.status, got.herdrAsking)
+	}
+	// and an answer nobody is waiting for is dropped
+	if _, c := got.Update(herdrProbeMsg{alias: "a", bin: "/h/opt/bin/herdr"}); c != nil {
+		t.Fatal("a stray answer must not hand off")
+	}
+}
+
+// ctxRunner is a runner that takes a context, like the real one: the probe
+// must go through RunCtx with a deadline, so a stalled ssh is killed, not
+// abandoned.
+type ctxRunner struct {
+	runner.Fake
+	stall  bool
+	sawCtx chan context.Context
+}
+
+func (c ctxRunner) RunCtx(ctx context.Context, _, _ string, _ ...string) (provider.ExecResult, error) {
+	c.sawCtx <- ctx
+	if c.stall {
+		<-ctx.Done()
+		return provider.ExecResult{}, ctx.Err()
+	}
+	return provider.ExecResult{Stdout: "herdr-server=off\n"}, nil
+}
+
+func TestHerdrServerOffViaUsesTheContextRunner(t *testing.T) {
+	r := ctxRunner{sawCtx: make(chan context.Context, 1)}
+	if off, known := herdrServerOffVia(context.Background(), r, "h", time.Second); !off || !known {
+		t.Fatalf("got off=%v known=%v", off, known)
+	}
+	if _, ok := (<-r.sawCtx).Deadline(); !ok {
+		t.Fatal("the probe's context has no deadline")
+	}
+	r = ctxRunner{stall: true, sawCtx: make(chan context.Context, 1)}
+	start := time.Now()
+	if off, known := herdrServerOffVia(context.Background(), r, "h", 50*time.Millisecond); off || known {
+		t.Fatalf("a stalled host must be not known, got off=%v known=%v", off, known)
+	}
+	if err := (<-r.sawCtx).Err(); err == nil {
+		t.Fatal("the stalled command's context was never cancelled; its ssh would be left running")
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("waited %v on a stalled host", took)
 	}
 }

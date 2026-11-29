@@ -183,6 +183,7 @@ type tuiModel struct {
 	inHerdr        bool                                      // fleet itself runs in a herdr pane (HERDR_ENV=1): herdr refuses a nested client, so `S` explains instead
 	herdrMachines  func(bin string) (map[string]bool, error) // saved herdr machines by ssh target (`herdr machine list --json`); injected in tests
 	herdrServerOff func(alias string) (off, known bool)      // asks the host, through the model's runner, whether its herdr server is turned off (herdrServerOffVia); nil = never ask. Injected in tests
+	herdrAsking    string                                    // the host `S` is waiting on an answer from ("" = none): a second `S` is ignored until it comes, so one press is one handoff
 	herdrBin       func() string                             // resolves the LOCAL herdr client for the `S` attach; empty = not installed here. Injected in tests so the suite does not depend on the build host
 	ans            answers                                   // pre-supplied answers for this wave (memory-only credential)
 	ansField       answerField                               // cursor in the answer form
@@ -290,34 +291,36 @@ type tuiModel struct {
 
 func newTUIModel(hosts []sshconf.Host, r runner.Runner, base Baseliner, now time.Time, ref string, jobs int, plan updplan.Plan) tuiModel {
 	m := tuiModel{
-		pending:        map[string]bool{},
-		selected:       map[string]bool{},
-		updating:       map[string]updState{},
-		streams:        map[string]stream{},
-		logColor:       map[string]int{},
-		logFollow:      true,
-		errFollow:      true,
-		warns:          map[string]int{},
-		warnFilters:    map[string]*histindex.WarnFilter{},
-		hostOpen:       true, // the fleet is what the tool is for
-		logOpen:        true, // on by default: shipped off, it was undiscoverable
-		errOpen:        false,
-		focus:          paneHost,
-		waking:         map[string]bool{},
-		hosts:          map[string]sshconf.Host{},
-		jobs:           jobs,
-		updateRef:      ref,
-		plan:           plan,
-		self:           os.Executable,
-		herdrBin:       func() string { return localHerdr(exec.LookPath, fileExists, os.Getenv("HOME")) },
-		inHerdr:        os.Getenv("HERDR_ENV") == "1",
-		herdrMachines:  listHerdrMachines,
-		herdrServerOff: func(alias string) (bool, bool) { return herdrServerOffVia(r, alias, herdrProbeTimeout) },
-		run:            r,
-		base:           base,
-		now:            now,
-		vp:             viewport{height: 20, width: 100},
-		spinner:        "⠋",
+		pending:       map[string]bool{},
+		selected:      map[string]bool{},
+		updating:      map[string]updState{},
+		streams:       map[string]stream{},
+		logColor:      map[string]int{},
+		logFollow:     true,
+		errFollow:     true,
+		warns:         map[string]int{},
+		warnFilters:   map[string]*histindex.WarnFilter{},
+		hostOpen:      true, // the fleet is what the tool is for
+		logOpen:       true, // on by default: shipped off, it was undiscoverable
+		errOpen:       false,
+		focus:         paneHost,
+		waking:        map[string]bool{},
+		hosts:         map[string]sshconf.Host{},
+		jobs:          jobs,
+		updateRef:     ref,
+		plan:          plan,
+		self:          os.Executable,
+		herdrBin:      func() string { return localHerdr(exec.LookPath, fileExists, os.Getenv("HOME")) },
+		inHerdr:       os.Getenv("HERDR_ENV") == "1",
+		herdrMachines: listHerdrMachines,
+		herdrServerOff: func(alias string) (bool, bool) {
+			return herdrServerOffVia(context.Background(), r, alias, herdrProbeTimeout)
+		},
+		run:     r,
+		base:    base,
+		now:     now,
+		vp:      viewport{height: 20, width: 100},
+		spinner: "⠋",
 	}
 	m.entry, m.hasEntry = plan.Entry()
 	m.localPowerSave = localPowerSaveIface
@@ -1780,6 +1783,10 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.finishUpdate(msg.alias, log, msg.err)
 
 	case herdrProbeMsg:
+		if m.herdrAsking != msg.alias {
+			return m, nil // not the question in flight: nothing is waiting on it
+		}
+		m.herdrAsking, m.status = "", ""
 		switch {
 		case msg.off && msg.inHerdr:
 			m.status = fmt.Sprintf("%s: %s", msg.alias, herdrDisabledDetail)
@@ -1788,6 +1795,10 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case m.inFlight(msg.alias):
 			// an update took the host while it was being asked; same rule as the key
 			m.status = fmt.Sprintf("%s is being updated — try S again when it is done", msg.alias)
+		case m.cursor != msg.alias:
+			// the operator moved on while the host was thinking: do not grab the
+			// terminal for a row they are no longer on
+			m.status = fmt.Sprintf("%s answered after you moved on — S on its row to attach", msg.alias)
 		default:
 			return m, herdrHandoff(msg.bin, msg.alias, msg.inHerdr)
 		}
