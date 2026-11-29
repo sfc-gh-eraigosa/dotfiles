@@ -287,7 +287,7 @@ func TestSyncLeavesAHostWithItsServerTurnedOffAlone(t *testing.T) {
 			t.Fatalf("%s: ran machine add for a disabled host: %q", c.name, *adds)
 		}
 		got := out.String()
-		if !strings.Contains(got, "fresh") || !strings.Contains(got, herdrDisabled) || !strings.Contains(got, "herdr.server.enabled=false") {
+		if !strings.Contains(got, "fresh") || !strings.Contains(got, herdrDisabled) || !strings.Contains(got, "guard is in place") || !strings.Contains(got, "herdr.server.enabled=false") {
 			t.Fatalf("%s: output must report fresh as disabled and name the flag:\n%s", c.name, got)
 		}
 		if strings.Contains(got, "herdr machine add") {

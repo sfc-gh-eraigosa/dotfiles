@@ -5,8 +5,11 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/sfc-gh-eraigosa/dotfiles/sdk/fleet/internal/runner"
 )
 
 // --- S: attach to the host's herdr session from the dashboard --------------
@@ -206,36 +209,77 @@ func TestShiftSOutsideHerdrNeverListsMachines(t *testing.T) {
 	}
 }
 
+// afterProbe presses S, runs the probe command the key returned (as bubbletea
+// would, off the UI thread) and feeds its answer back to the model.
+func afterProbe(t *testing.T, m tuiModel) (tuiModel, tea.Cmd) {
+	t.Helper()
+	mm, cmd := send(m, "S")
+	if cmd == nil {
+		t.Fatalf("S returned no command (status %q)", mm.status)
+	}
+	msg := cmd()
+	if _, ok := msg.(herdrProbeMsg); !ok {
+		t.Fatalf("S must ask the host first; its command produced %T", msg)
+	}
+	next, c := mm.Update(msg)
+	return next.(tuiModel), c
+}
+
 // A host whose herdr server is turned off: S explains, inside herdr and out,
 // instead of handing the terminal to a client the host's guard will refuse.
 func TestShiftSOnAHostWithItsServerTurnedOffExplains(t *testing.T) {
 	off := func(string) (bool, bool) { return true, true }
 
-	m := insideHerdr(map[string]bool{"other": true}, nil)
+	m := testModel("nano-box")
+	m.cursor = "nano-box"
+	m.inHerdr = true
+	m.herdrBin = func() string { return "/h/opt/bin/herdr" }
+	m.herdrMachines = func(string) (map[string]bool, error) { return map[string]bool{"other": true}, nil }
 	m.herdrServerOff = off
-	mm, cmd := send(m, "S")
+	mm, cmd := afterProbe(t, m)
 	if cmd != nil {
 		t.Fatal("inside herdr: a disabled host must not be handed to herdr machine add")
 	}
-	if !strings.Contains(mm.status, "a") || !strings.Contains(mm.status, "herdr.server.enabled=false") {
+	if !strings.HasPrefix(mm.status, "nano-box: ") || !strings.Contains(mm.status, "herdr.server.enabled=false") {
 		t.Fatalf("inside herdr: status must name the host and the flag, got %q", mm.status)
 	}
 
-	m = testModel("a")
-	m.cursor = "a"
+	m = testModel("nano-box")
+	m.cursor = "nano-box"
 	m.herdrBin = func() string { return "/h/opt/bin/herdr" }
 	m.herdrServerOff = off
-	mm, cmd = send(m, "S")
+	mm, cmd = afterProbe(t, m)
 	if cmd != nil {
 		t.Fatal("outside herdr: a disabled host must not be handed to herdr --remote")
 	}
-	if !strings.Contains(mm.status, "turned off") || !strings.Contains(mm.status, "`s`") {
-		t.Fatalf("outside herdr: status must say why and point at plain ssh, got %q", mm.status)
+	if !strings.HasPrefix(mm.status, "nano-box: ") || !strings.Contains(mm.status, "guard") || !strings.Contains(mm.status, "`s`") {
+		t.Fatalf("outside herdr: status must name the host, say why and point at plain ssh, got %q", mm.status)
 	}
 }
 
-// An already saved host is never probed (no ssh on the keystroke for it), and
-// a host that does not answer is handed off as before.
+// The key itself never waits on the host: it returns at once with the probe
+// as a command, and the handoff follows the answer.
+func TestShiftSAsksTheHostOffTheUIThreadThenHandsOff(t *testing.T) {
+	asked := make(chan struct{})
+	m := insideHerdr(map[string]bool{"other": true}, nil)
+	m.herdrServerOff = func(string) (bool, bool) { close(asked); return false, true }
+	mm, cmd := send(m, "S")
+	select {
+	case <-asked:
+		t.Fatal("the probe ran inside the key handler; it would freeze the dashboard on a stalled host")
+	default:
+	}
+	if cmd == nil || mm.status != "" {
+		t.Fatalf("S must return the probe command and no notice yet (status %q)", mm.status)
+	}
+	next, handoff := mm.Update(cmd())
+	if handoff == nil || next.(tuiModel).status != "" {
+		t.Fatalf("a host that says its server is on must be handed off (status %q)", next.(tuiModel).status)
+	}
+}
+
+// An already saved host is never probed, and a host that does not answer is
+// handed off as before.
 func TestShiftSProbesOnlyWhenItWouldHandOff(t *testing.T) {
 	asked := 0
 	m := insideHerdr(map[string]bool{"a": true}, nil)
@@ -245,7 +289,56 @@ func TestShiftSProbesOnlyWhenItWouldHandOff(t *testing.T) {
 	}
 	m = insideHerdr(map[string]bool{"other": true}, nil)
 	m.herdrServerOff = func(string) (bool, bool) { return true, false } // did not answer
-	if mm, cmd := send(m, "S"); cmd == nil || mm.status != "" {
+	if mm, cmd := afterProbe(t, m); cmd == nil || mm.status != "" {
 		t.Fatalf("an unanswered probe must not block the handoff (status %q)", mm.status)
+	}
+	// a model with no probe hands off straight away, as before this check
+	m = insideHerdr(map[string]bool{"other": true}, nil)
+	m.herdrServerOff = nil
+	if mm, cmd := send(m, "S"); cmd == nil || mm.status != "" {
+		t.Fatalf("no probe: want the handoff itself (status %q)", mm.status)
+	}
+}
+
+// The suite's model asks through its fake runner: no socket is ever opened,
+// and a fake that says nothing reads as "not known".
+func TestTestModelProbesThroughItsFakeRunner(t *testing.T) {
+	m := testModel("a")
+	if off, known := m.herdrServerOff("a"); off || known {
+		t.Fatalf("a silent fake runner must read as not known, got off=%v known=%v", off, known)
+	}
+}
+
+// blockingRunner never answers Run, like a host that connects and stalls.
+type blockingRunner struct {
+	runner.Fake
+	release chan struct{}
+}
+
+func (b blockingRunner) Run(string, ...string) (string, error) {
+	<-b.release
+	return "herdr-server=off", nil
+}
+
+func TestHerdrServerOffVia(t *testing.T) {
+	ask := func(f runner.Fake) (bool, bool) { return herdrServerOffVia(f, "h", time.Second) }
+	if off, known := ask(runner.Fake{Out: map[string]string{"h": "herdr-server=off"}}); !off || !known {
+		t.Fatalf("off: got off=%v known=%v", off, known)
+	}
+	if off, known := ask(runner.Fake{Out: map[string]string{"h": "herdr-server=on"}}); off || !known {
+		t.Fatalf("on: got off=%v known=%v", off, known)
+	}
+	if off, known := ask(runner.Fake{Err: map[string]error{"h": errors.New("exit status 255")}}); off || known {
+		t.Fatalf("unreachable must be not known, got off=%v known=%v", off, known)
+	}
+	// a host that never answers is given up on, not waited for
+	b := blockingRunner{release: make(chan struct{})}
+	defer close(b.release)
+	start := time.Now()
+	if off, known := herdrServerOffVia(b, "h", 50*time.Millisecond); off || known {
+		t.Fatalf("a stalled host must be not known, got off=%v known=%v", off, known)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("the probe waited %v on a stalled host", took)
 	}
 }

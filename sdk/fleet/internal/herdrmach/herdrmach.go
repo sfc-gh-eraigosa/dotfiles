@@ -91,11 +91,15 @@ const (
 // ServerOffProbe is the command to run ON a host to learn whether its herdr
 // server is turned off. It always prints one of two words, so "the host has
 // no guard" (an answer) is never confused with "the host did not answer"
-// (ssh failed, nothing printed). POSIX sh; the marker has no shell
-// metacharacters.
+// (ssh failed, nothing printed). It is wrapped in `sh -c` because ssh hands
+// the string to the login shell, which may be fish or csh. It mirrors the
+// installer's is_remote_guard: a regular file, not a link, carrying the
+// marker. Like the installer's default it looks at ~/.local/bin/herdr; a host
+// installed with HERDR_REMOTE_LINK elsewhere reads as on. The marker has no
+// shell metacharacters.
 func ServerOffProbe() string {
-	return `if grep -qs '` + ServerGuardMarker + `' "$HOME/.local/bin/herdr"; then echo ` +
-		serverOffAnswer + `; else echo ` + serverOnAnswer + `; fi`
+	return `sh -c 'f="$HOME/.local/bin/herdr"; if [ -f "$f" ] && [ ! -L "$f" ] && grep -qs "` + ServerGuardMarker +
+		`" "$f"; then echo ` + serverOffAnswer + `; else echo ` + serverOnAnswer + `; fi'`
 }
 
 // ParseServerOff reads ServerOffProbe's output. known is false when the

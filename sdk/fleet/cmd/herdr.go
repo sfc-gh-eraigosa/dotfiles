@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -81,11 +82,13 @@ func defaultHerdrSyncDeps() herdrSyncDeps {
 			}
 			return sshconf.Parse(raw, flagMarker)
 		},
-		local:     detectLocal,
-		herdrBin:  func() string { return localHerdr(exec.LookPath, fileExists, os.Getenv("HOME")) },
-		list:      func(bin string) herdrmach.Runner { return herdrExec{bin: bin} },
-		tty:       stdinIsTerminal,
-		serverOff: herdrServerOff,
+		local:    detectLocal,
+		herdrBin: func() string { return localHerdr(exec.LookPath, fileExists, os.Getenv("HOME")) },
+		list:     func(bin string) herdrmach.Runner { return herdrExec{bin: bin} },
+		tty:      stdinIsTerminal,
+		serverOff: func(alias string) (bool, bool) {
+			return herdrServerOffVia(selfAwareRunner(), alias, herdrProbeTimeout)
+		},
 		add: func(argv []string) error {
 			// herdr may prompt to prepare the remote install, so it gets the
 			// terminal. Its stdout goes to stderr to keep ours (and --json)
@@ -97,19 +100,35 @@ func defaultHerdrSyncDeps() herdrSyncDeps {
 	}
 }
 
-// herdrServerOff is the production serverOff: one unattended ssh command. A
-// host that cannot be reached is "not known", and the caller carries on as it
-// did before this check existed.
-func herdrServerOff(alias string) (off, known bool) {
-	out, err := runner.Exec{}.Run(alias, herdrmach.ServerOffProbe())
-	if err != nil {
+// herdrProbeTimeout bounds the question put to one host. ssh's own
+// ConnectTimeout does not cover a host that connects and then says nothing.
+const herdrProbeTimeout = 10 * time.Second
+
+// herdrServerOffVia asks alias, through r, whether its herdr server is turned
+// off. r is the runner the caller already uses, so this machine's own row is
+// answered in place and a test's fake runner never opens a socket. A host
+// that fails, says something else, or takes longer than timeout is "not
+// known": the caller then carries on as it did before this check existed.
+func herdrServerOffVia(r runner.Runner, alias string, timeout time.Duration) (off, known bool) {
+	answer := make(chan string, 1) // buffered: a late answer is dropped, not leaked on
+	go func() {
+		out, err := r.Run(alias, herdrmach.ServerOffProbe())
+		if err != nil {
+			out = ""
+		}
+		answer <- out
+	}()
+	select {
+	case out := <-answer:
+		return herdrmach.ParseServerOff(out)
+	case <-time.After(timeout):
 		return false, false
 	}
-	return herdrmach.ParseServerOff(out)
 }
 
 // herdrDisabledDetail is what both the CLI and the tui say about such a host.
-const herdrDisabledDetail = "its herdr server is turned off (gff herdr.server.enabled=false there); not added"
+// It names the guard, which is what fleet saw; the flag is why it is there.
+const herdrDisabledDetail = "its herdr server guard is in place (gff herdr.server.enabled=false there; after turning it on, run install_herdr.sh server on the host); not added"
 
 // herdrSyncTargets picks the hosts to sync. With no names it is every
 // in-fleet host except this machine (herdr cannot save itself). Names are
@@ -175,6 +194,10 @@ func runHerdrSync(ctx context.Context, d herdrSyncDeps, names []string, dryRun, 
 		saved = ms
 	}
 
+	// Ask every host that is not saved yet, all at once: one slow or sleeping
+	// host must not hold up the others, and the answers are needed in order.
+	off := herdrHostsOff(d, targets, saved)
+
 	tty := d.tty()
 	for _, alias := range targets {
 		argv := herdrmach.AddArgv(alias)
@@ -187,7 +210,7 @@ func runHerdrSync(ctx context.Context, d herdrSyncDeps, names []string, dryRun, 
 				name = m.Target
 			}
 			r.Result, r.Detail = herdrAlready, "saved as "+name
-		case herdrHostOff(d, alias):
+		case off[alias]:
 			// Its guard would refuse the server herdr machine add needs, so the
 			// add could only fail, on every sync, for as long as it stays off.
 			r.Result, r.Detail = herdrDisabled, herdrDisabledDetail
@@ -219,13 +242,34 @@ func runHerdrSync(ctx context.Context, d herdrSyncDeps, names []string, dryRun, 
 	return nil
 }
 
-// herdrHostOff is true only for a host that answered and said off.
-func herdrHostOff(d herdrSyncDeps, alias string) bool {
+// herdrHostsOff asks each target that is not already saved whether its herdr
+// server is turned off, concurrently, and returns the ones that answered and
+// said so. Saved hosts are not asked: nothing would be added for them anyway.
+func herdrHostsOff(d herdrSyncDeps, targets []string, saved []herdrmach.Machine) map[string]bool {
+	off := map[string]bool{}
 	if d.serverOff == nil {
-		return false
+		return off
 	}
-	off, known := d.serverOff(alias)
-	return known && off
+	var (
+		mu sync.Mutex
+		wg sync.WaitGroup
+	)
+	for _, alias := range targets {
+		if _, ok := herdrmach.Saved(saved, alias); ok {
+			continue
+		}
+		wg.Add(1)
+		go func(alias string) {
+			defer wg.Done()
+			if isOff, known := d.serverOff(alias); known && isOff {
+				mu.Lock()
+				off[alias] = true
+				mu.Unlock()
+			}
+		}(alias)
+	}
+	wg.Wait()
+	return off
 }
 
 func writeHerdrSync(out io.Writer, results []herdrSyncResult, asJSON bool) error {

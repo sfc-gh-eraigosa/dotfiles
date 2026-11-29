@@ -154,8 +154,9 @@ adds — machines are never removed or renamed. Exits non-zero when any host is
 `needs-approval` or `failed`. A host whose herdr server is turned off (`gff set
 herdr.server.enabled false` there; `install_herdr.sh` leaves a guard at its
 `~/.local/bin/herdr`) reports `disabled` and is left alone: its guard would
-refuse the server `herdr machine add` needs. fleet asks each unsaved host over
-ssh; one that does not answer is treated as before. The tui's `S` key does the same for one host from
+refuse the server `herdr machine add` needs. fleet asks every unsaved host at once (one
+unattended command each, given up on after 10 s); one that does not answer is
+treated as before. The tui's `S` key does the same for one host from
 inside a herdr pane.
 
 ### `fleet tui`

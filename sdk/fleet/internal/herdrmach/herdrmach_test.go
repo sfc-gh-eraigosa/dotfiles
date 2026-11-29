@@ -119,17 +119,20 @@ func TestAddArgvIsInertToMetacharacters(t *testing.T) {
 // drift apart every disabled host reads as enabled again.
 func TestServerOffProbeCarriesTheInstallersMarker(t *testing.T) {
 	script, err := os.ReadFile("../../../../opt/scripts/system/install_herdr.sh")
+	if errors.Is(err, os.ErrNotExist) {
+		t.Skip("install_herdr.sh is not beside this module (built outside the dotfiles tree)")
+	}
 	if err != nil {
 		t.Fatalf("install_herdr.sh: %v", err)
 	}
 	if !strings.Contains(string(script), `GUARD_MARKER="`+ServerGuardMarker+`"`) {
 		t.Fatalf("install_herdr.sh no longer writes the marker %q", ServerGuardMarker)
 	}
-	if !strings.Contains(ServerOffProbe(), "'"+ServerGuardMarker+"'") {
+	if !strings.Contains(ServerOffProbe(), `"`+ServerGuardMarker+`"`) {
 		t.Fatalf("probe does not look for the marker: %s", ServerOffProbe())
 	}
 	if strings.ContainsAny(ServerGuardMarker, "'\"$`\\") {
-		t.Fatal("the marker must stay free of shell metacharacters; the probe quotes it with single quotes")
+		t.Fatal("the marker must stay free of shell metacharacters; the probe sits inside single and double quotes")
 	}
 }
 
@@ -178,7 +181,15 @@ func TestServerOffProbeRunsUnderSh(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(plain, ".local", "bin", "herdr"), []byte("\x7fELF not a guard"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for home, want := range map[string]bool{guarded: true, plain: false, bare: false} {
+	// a LINK to a file with the marker is not the installer's guard (is_remote_guard)
+	linked := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(linked, ".local", "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(guarded, ".local", "bin", "herdr"), filepath.Join(linked, ".local", "bin", "herdr")); err != nil {
+		t.Fatal(err)
+	}
+	for home, want := range map[string]bool{guarded: true, plain: false, bare: false, linked: false} {
 		off, known := ParseServerOff(run(home))
 		if !known || off != want {
 			t.Errorf("home %s: off=%v known=%v, want off=%v known=true", home, off, known, want)

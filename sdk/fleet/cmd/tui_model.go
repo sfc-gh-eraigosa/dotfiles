@@ -182,7 +182,7 @@ type tuiModel struct {
 	self           func() (string, error)                    // resolves the executable path for the interactive handoff's self-exec; os.Executable in production, injected in tests
 	inHerdr        bool                                      // fleet itself runs in a herdr pane (HERDR_ENV=1): herdr refuses a nested client, so `S` explains instead
 	herdrMachines  func(bin string) (map[string]bool, error) // saved herdr machines by ssh target (`herdr machine list --json`); injected in tests
-	herdrServerOff func(alias string) (off, known bool)      // asks the host over ssh whether its herdr server is turned off (herdrServerOff); nil = never ask. Injected in tests
+	herdrServerOff func(alias string) (off, known bool)      // asks the host, through the model's runner, whether its herdr server is turned off (herdrServerOffVia); nil = never ask. Injected in tests
 	herdrBin       func() string                             // resolves the LOCAL herdr client for the `S` attach; empty = not installed here. Injected in tests so the suite does not depend on the build host
 	ans            answers                                   // pre-supplied answers for this wave (memory-only credential)
 	ansField       answerField                               // cursor in the answer form
@@ -312,7 +312,7 @@ func newTUIModel(hosts []sshconf.Host, r runner.Runner, base Baseliner, now time
 		herdrBin:       func() string { return localHerdr(exec.LookPath, fileExists, os.Getenv("HOME")) },
 		inHerdr:        os.Getenv("HERDR_ENV") == "1",
 		herdrMachines:  listHerdrMachines,
-		herdrServerOff: herdrServerOff,
+		herdrServerOff: func(alias string) (bool, bool) { return herdrServerOffVia(r, alias, herdrProbeTimeout) },
 		run:            r,
 		base:           base,
 		now:            now,
@@ -1778,6 +1778,20 @@ func (m tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			log = strings.TrimSpace(e + " " + log)
 		}
 		return m, m.finishUpdate(msg.alias, log, msg.err)
+
+	case herdrProbeMsg:
+		switch {
+		case msg.off && msg.inHerdr:
+			m.status = fmt.Sprintf("%s: %s", msg.alias, herdrDisabledDetail)
+		case msg.off:
+			m.status = fmt.Sprintf("%s: its herdr server guard is in place (gff herdr.server.enabled=false there) — `s` for a plain ssh session", msg.alias)
+		case m.inFlight(msg.alias):
+			// an update took the host while it was being asked; same rule as the key
+			m.status = fmt.Sprintf("%s is being updated — try S again when it is done", msg.alias)
+		default:
+			return m, herdrHandoff(msg.bin, msg.alias, msg.inHerdr)
+		}
+		return m, nil
 
 	case execDoneMsg:
 		if msg.ssh {
