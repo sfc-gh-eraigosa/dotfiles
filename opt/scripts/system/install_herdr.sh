@@ -27,6 +27,8 @@
 #   install_herdr.sh integrations   # agent integrations    (install.sh --phase config)
 #   install_herdr.sh config         # managed config.toml   (install.sh --phase config)
 #   install_herdr.sh plugins        # herdr plugins         (install.sh --phase deps)
+#   install_herdr.sh server         # apply gff herdr.server.enabled now: off puts a
+#                                   # guard at the remote path and stops the server
 #   install_herdr.sh doctor         # host readiness checks (dotfiles#262); also
 #                                   # run best-effort at the end of `install`
 #
@@ -283,6 +285,102 @@ install_binary() {
     check_clipboard_tool || true
 }
 
+# ------------------------------------------------------------------------------
+# herdr.server.enabled — keep the server stopped on a host, herdr installed
+# ------------------------------------------------------------------------------
+# A remote client (`herdr --remote`, a saved machine) starts this host's
+# server by running `~/.local/bin/herdr remote-client-bridge` over ssh, and
+# starts it again every time it reconnects; `herdr server stop` on the host
+# lasts seconds. With `gff set herdr.server.enabled false` the remote entry
+# point is a small guard instead of the link: it refuses to start a server
+# and hands everything else (--version, `server stop`, plugins) to the managed
+# binary. A running server is stopped. herdr stays installed, and typing
+# `herdr` on the host itself still works: that is a person choosing to use it.
+# Back on: `gff set herdr.server.enabled true`, then `install_herdr.sh server`
+# (or the next install.sh), which puts the link back.
+GUARD_MARKER="herdr-server-guard, managed by dotfiles"
+
+# server_enabled: the flag, from install.sh's exported GFF_* value or gff
+# itself. Only an explicit "false" turns the server off: no gff, an unknown
+# key or an unreadable features file all leave it on (fail-open, like every
+# install.* flag).
+server_enabled() {
+    _val="${GFF_HERDR_SERVER_ENABLED:-}"
+    [ -n "${_val}" ] || _val="$(gff_query herdr.server.enabled)"
+    [ "${_val}" != "false" ]
+}
+
+is_remote_guard() {
+    [ -f "$1" ] && [ ! -L "$1" ] && grep -q "${GUARD_MARKER}" "$1" 2>/dev/null
+}
+
+render_remote_guard() {
+    cat <<GUARD
+#!/bin/sh
+# ${GUARD_MARKER} (opt/scripts/system/install_herdr.sh).
+# gff herdr.server.enabled is false on this host: nothing may start herdr's
+# server through this path. Everything else goes to the managed binary.
+# Back on: gff set herdr.server.enabled true && install_herdr.sh server
+refuse() {
+    echo "herdr: the server is disabled on this host (gff herdr.server.enabled=false)" >&2
+    exit 78
+}
+case "\${1:-}" in
+    remote-client-bridge) refuse ;;
+    server) [ "\$#" -gt 1 ] || refuse ;;
+esac
+exec "$1" "\$@"
+GUARD
+}
+
+write_remote_guard() {
+    WANT_TARGET="${INSTALL_DIR}/herdr"
+    if [ "${REMOTE_LINK}" = "${WANT_TARGET}" ]; then
+        warn "herdr.server.enabled is false, but the remote path IS the managed binary (${REMOTE_LINK}); no guard can sit in front of it"
+        return 0
+    fi
+    WANT_GUARD="$(render_remote_guard "${WANT_TARGET}")"
+    if is_remote_guard "${REMOTE_LINK}" && [ "$(cat "${REMOTE_LINK}")" = "${WANT_GUARD}" ]; then
+        return 0
+    fi
+    if [ -d "${REMOTE_LINK}" ] && [ ! -L "${REMOTE_LINK}" ]; then
+        warn "${REMOTE_LINK} is a directory; cannot put the server guard there (herdr.server.enabled is false but not enforced for remote clients)"
+        return 0
+    fi
+    mkdir -p "$(dirname "${REMOTE_LINK}")"
+    rm -f "${REMOTE_LINK}"
+    printf '%s\n' "${WANT_GUARD}" > "${REMOTE_LINK}.tmp"
+    chmod +x "${REMOTE_LINK}.tmp"
+    mv "${REMOTE_LINK}.tmp" "${REMOTE_LINK}"
+    ok "herdr server disabled on this host: ${REMOTE_LINK} now refuses remote clients (gff herdr.server.enabled=false)"
+}
+
+# stop_disabled_server: with the flag off, stop a server that is running now.
+# Best-effort, like the reload: the guard is what keeps it stopped.
+stop_disabled_server() {
+    server_enabled && return 0
+    HERDR_BIN="${INSTALL_DIR}/herdr"
+    [ -x "${HERDR_BIN}" ] || return 0
+    if [ ! -e "${CONFIG_DIR}/herdr.sock" ]; then
+        ok "herdr server: disabled on this host, and not running"
+        return 0
+    fi
+    if "${HERDR_BIN}" server stop 2>&1 | sed 's/^/  /'; then
+        ok "herdr server: stopped (herdr.server.enabled is false)"
+    else
+        warn "herdr.server.enabled is false, but 'herdr server stop' failed; stop it by hand"
+    fi
+}
+
+# Mode: server — apply herdr.server.enabled now, without a download.
+apply_server_flag() {
+    [ -x "${INSTALL_DIR}/herdr" ] || die "herdr is not installed (${INSTALL_DIR}/herdr); nothing to apply the flag to"
+    link_remote_path
+    stop_disabled_server
+    server_enabled && ok "herdr server: enabled on this host (remote clients may start it)"
+    return 0
+}
+
 # `herdr --remote` and `herdr machine add` find the remote binary through the
 # remote's NON-interactive ssh shell (`command -v herdr`), then
 # ~/.local/bin/herdr, and install their own copy there when neither is the
@@ -292,6 +390,10 @@ install_binary() {
 # the managed binary the one they find, at the version install.sh converges.
 link_remote_path() {
     WANT_TARGET="${INSTALL_DIR}/herdr"
+    if ! server_enabled; then
+        write_remote_guard
+        return 0
+    fi
     [ "${REMOTE_LINK}" = "${WANT_TARGET}" ] && return 0
     if [ -L "${REMOTE_LINK}" ] && [ "$(readlink "${REMOTE_LINK}")" = "${WANT_TARGET}" ]; then
         return 0
@@ -300,7 +402,9 @@ link_remote_path() {
         warn "${REMOTE_LINK} is a directory; not linking it to ${WANT_TARGET} (herdr --remote will not find the managed binary)"
         return 0
     fi
-    if [ -f "${REMOTE_LINK}" ] && [ ! -L "${REMOTE_LINK}" ]; then
+    if is_remote_guard "${REMOTE_LINK}"; then
+        info "herdr.server.enabled is on again: replacing the server guard at ${REMOTE_LINK} with the link"
+    elif [ -f "${REMOTE_LINK}" ] && [ ! -L "${REMOTE_LINK}" ]; then
         OLD_VER="$("${REMOTE_LINK}" --version 2>/dev/null | awk '{ print $2 }')"
         info "Replacing standalone ${REMOTE_LINK} (${OLD_VER:-unknown version}) with a link to ${WANT_TARGET}"
     fi
@@ -709,10 +813,11 @@ install_config() {
 }
 
 case "${MODE}" in
-    install)      install_binary ;;
+    install)      install_binary; stop_disabled_server ;;
+    server)       apply_server_flag ;;
     integrations) install_integrations ;;
     config)       install_config ;;
     plugins)      install_plugins ;;
     doctor)       run_doctor ;;
-    *) die "unknown mode '${MODE}' (expected: install | integrations | config | plugins | doctor)" ;;
+    *) die "unknown mode '${MODE}' (expected: install | integrations | config | plugins | server | doctor)" ;;
 esac

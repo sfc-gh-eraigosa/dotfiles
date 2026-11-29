@@ -19,6 +19,10 @@
 #     malformed row never reaches the herdr CLI;
 #   * the config mode appends each enabled plugin's keybinding fragment, and
 #     only those;
+#   * gff herdr.server.enabled=false keeps the server stopped with herdr still
+#     installed: the remote path becomes a guard that refuses to start a
+#     server, a running one is stopped, and turning the flag back on restores
+#     the link; only an explicit false disables;
 #   * the gff wiring is complete: every flag exists in features.yaml, each
 #     install.sh key is in exactly one install-phase list, the integrations
 #     block runs AFTER install_antigravity_skills.sh (which re-renders
@@ -65,6 +69,8 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/install_herdr_test.XXXXXX")"
 trap 'rm -rf "${TMP}"' EXIT
 # Every install-mode case would otherwise link the REAL ~/.local/bin/herdr.
 export HERDR_REMOTE_LINK="${TMP}/local-bin/herdr"
+# ...and would otherwise ask the REAL gff whether this host has herdr.server.enabled off.
+export HERDR_GFF=/nonexistent/gff
 FIXTURE="${TMP}/latest.json"
 cat > "${FIXTURE}" <<'JSON'
 {
@@ -136,6 +142,70 @@ out="$(HERDR_MANIFEST_FILE="${FIXTURE}" HERDR_INSTALL_DIR="${STUB_DIR}" bash "${
 assert_eq "${rc}" "0" "remote link: directory in the way -> exit 0"
 assert_eq "$(printf '%s' "${out}" | grep -c 'is a directory')" "1" "remote link: directory in the way is reported"
 rmdir "${HERDR_REMOTE_LINK}"
+
+# 1c. gff herdr.server.enabled=false keeps the server stopped without
+#     uninstalling herdr. Remote clients start the server through the remote
+#     path and restart it on every reconnect, so the link becomes a guard that
+#     refuses exactly that and passes everything else to the managed binary;
+#     a running server is stopped.
+SRV_CFG="${TMP}/srv-cfg"; mkdir -p "${SRV_CFG}"
+run_install() { # [VAR=value...] — install mode against the stub, isolated config dir
+    env HERDR_MANIFEST_FILE="${FIXTURE}" HERDR_INSTALL_DIR="${STUB_DIR}" HERDR_CONFIG_DIR="${SRV_CFG}" "$@" bash "${SCRIPT}" 2>&1
+}
+rm -f "${HERDR_REMOTE_LINK}"
+out="$(run_install GFF_HERDR_SERVER_ENABLED=false)"; rc=$?
+assert_eq "${rc}" "0" "server flag off: install exits 0"
+assert_eq "$([ -L "${HERDR_REMOTE_LINK}" ] && echo link || echo file)" "file" "server flag off: the remote path is a guard, not the link"
+assert_grep "server flag off: the guard carries the managed marker" 'herdr-server-guard, managed by dotfiles' "${HERDR_REMOTE_LINK}"
+assert_eq "$("${HERDR_REMOTE_LINK}" --version)" "herdr 0.8.2" "server flag off: --version still reaches the managed binary (clients keep finding a matching herdr)"
+"${HERDR_REMOTE_LINK}" remote-client-bridge --idle-timeout-v1 >/dev/null 2>"${TMP}/guard.err"; rc=$?
+assert_eq "${rc}" "78" "server flag off: remote-client-bridge is refused"
+assert_grep "server flag off: the refusal names the flag" 'herdr\.server\.enabled=false' "${TMP}/guard.err"
+"${HERDR_REMOTE_LINK}" server >/dev/null 2>&1; rc=$?
+assert_eq "${rc}" "78" "server flag off: a bare 'herdr server' is refused"
+assert_eq "$("${HERDR_REMOTE_LINK}" server stop)" "stub: herdr server stop" "server flag off: 'herdr server stop' still passes through"
+assert_eq "$(printf '%s' "${out}" | grep -c 'not running')" "1" "server flag off: no socket -> nothing to stop, and it says so"
+assert_eq "$(printf '%s' "${out}" | grep -c 'stub: herdr server stop')" "0" "server flag off: no socket -> 'server stop' is not run"
+
+# A running server (its socket exists) is stopped.
+: > "${SRV_CFG}/herdr.sock"
+out="$(run_install GFF_HERDR_SERVER_ENABLED=false)"; rc=$?
+assert_eq "$(printf '%s' "${out}" | grep -c 'stub: herdr server stop')" "1" "server flag off: a running server gets 'herdr server stop'"
+assert_eq "$(printf '%s' "${out}" | grep -c 'now refuses remote clients')" "0" "server flag off: re-run leaves the guard alone"
+
+# `install_herdr.sh server` applies the flag without the manifest or a download.
+out="$(env HERDR_INSTALL_DIR="${STUB_DIR}" HERDR_CONFIG_DIR="${SRV_CFG}" HERDR_MANIFEST_FILE=/nonexistent GFF_HERDR_SERVER_ENABLED=false bash "${SCRIPT}" server 2>&1)"; rc=$?
+assert_eq "${rc}" "0" "server mode: exits 0 with no manifest"
+assert_eq "$(printf '%s' "${out}" | grep -c 'stub: herdr server stop')" "1" "server mode: stops the running server"
+rm -f "${SRV_CFG}/herdr.sock"
+
+# Back on: the guard is replaced by the link, and nothing is stopped.
+: > "${SRV_CFG}/herdr.sock"
+out="$(env HERDR_INSTALL_DIR="${STUB_DIR}" HERDR_CONFIG_DIR="${SRV_CFG}" GFF_HERDR_SERVER_ENABLED=true bash "${SCRIPT}" server 2>&1)"; rc=$?
+assert_eq "${rc}" "0" "server flag on again: exits 0"
+assert_eq "$(readlink "${HERDR_REMOTE_LINK}")" "${STUB_DIR}/herdr" "server flag on again: the link is back"
+assert_eq "$(printf '%s' "${out}" | grep -c 'Replacing standalone')" "0" "server flag on again: our own guard is not reported as a stray copy"
+assert_eq "$(printf '%s' "${out}" | grep -c 'stub: herdr server stop')" "0" "server flag on again: a running server is left alone"
+rm -f "${SRV_CFG}/herdr.sock"
+
+# Only an explicit false disables: no gff, or a gff that does not know the key, leaves it on.
+rm -f "${HERDR_REMOTE_LINK}"
+out="$(run_install HERDR_GFF=/nonexistent/gff)"
+assert_eq "$(readlink "${HERDR_REMOTE_LINK}")" "${STUB_DIR}/herdr" "server flag: no gff -> enabled (fail-open)"
+# The host's own `gff set` is honoured by a standalone run.
+mkdir -p "${TMP}/gff-off"
+printf '#!/bin/sh\n[ "$4" = "herdr.server.enabled" ] && echo false\nexit 0\n' > "${TMP}/gff-off/gff"; chmod +x "${TMP}/gff-off/gff"
+out="$(run_install HERDR_GFF="${TMP}/gff-off/gff")"
+assert_grep "server flag: a host's gff set false is honoured without install.sh" 'herdr-server-guard' "${HERDR_REMOTE_LINK}"
+out="$(run_install HERDR_GFF=/nonexistent/gff)"   # leave the link in place for the cases below
+
+# server mode with no herdr installed is an error, not a silent pass.
+out="$(env HERDR_INSTALL_DIR="${TMP}/no-herdr" GFF_HERDR_SERVER_ENABLED=false bash "${SCRIPT}" server 2>&1)"; rc=$?
+assert_eq "${rc}" "1" "server mode: no herdr installed -> exit 1"
+
+assert_grep "features.yaml declares herdr.server.enabled" 'path: herdr\.server\.enabled$' "${FEATURES}"
+assert_eq "$(awk '$1=="-" && $2=="path:" {k=($3=="herdr.server.enabled")} k && $1=="boolDefault:" {print $2; exit}' "${FEATURES}")" "true" \
+    "herdr.server.enabled defaults to on"
 
 # 2. Pinned to a release the manifest does not list -> refuse (fail closed).
 EMPTY_DIR="${TMP}/empty"; mkdir -p "${EMPTY_DIR}"
