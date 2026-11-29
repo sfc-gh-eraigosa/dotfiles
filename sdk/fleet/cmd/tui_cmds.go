@@ -939,3 +939,13 @@ func tailLines(s string, n int) string {
 	}
 	return joinTrim(keep)
 }
+
+// herdrOff is true only for a host that answered and said its herdr server
+// is turned off. An unreachable host, or a model with no probe, is not off.
+func (m tuiModel) herdrOff(alias string) bool {
+	if m.herdrServerOff == nil {
+		return false
+	}
+	off, known := m.herdrServerOff(alias)
+	return known && off
+}

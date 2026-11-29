@@ -146,12 +146,16 @@ fleet herdr sync                  # add the missing ones (herdr may prompt)
 fleet herdr sync pi-01 --json     # one host, machine-readable
 ```
 
-Each host reports `already`, `saved`, `needs-approval` or `failed`
+Each host reports `already`, `saved`, `disabled`, `needs-approval` or `failed`
 (`would-add` under `--dry-run`). herdr can prompt before preparing a remote
 install, so without a terminal nothing is added and the exact
 `herdr machine add <alias> --label <alias>` to run is printed. It only ever
 adds — machines are never removed or renamed. Exits non-zero when any host is
-`needs-approval` or `failed`. The tui's `S` key does the same for one host from
+`needs-approval` or `failed`. A host whose herdr server is turned off (`gff set
+herdr.server.enabled false` there; `install_herdr.sh` leaves a guard at its
+`~/.local/bin/herdr`) reports `disabled` and is left alone: its guard would
+refuse the server `herdr machine add` needs. fleet asks each unsaved host over
+ssh; one that does not answer is treated as before. The tui's `S` key does the same for one host from
 inside a herdr pane.
 
 ### `fleet tui`

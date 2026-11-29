@@ -574,7 +574,17 @@ func routeNormal(m tuiModel, k tea.KeyMsg) (tea.Model, tea.Cmd) {
 					m.status = fmt.Sprintf("%s is already saved in herdr — prefix+w to switch to it", m.cursor)
 					return m, nil
 				}
+				if m.herdrOff(m.cursor) {
+					m.status = fmt.Sprintf("%s: %s", m.cursor, herdrDisabledDetail)
+					return m, nil
+				}
 				return m, herdrMachineAddShell(bin, m.cursor)
+			}
+			// Outside herdr the guard on that host would refuse the client too;
+			// say why here instead of handing the terminal to a refusal.
+			if m.herdrOff(m.cursor) {
+				m.status = fmt.Sprintf("%s: its herdr server is turned off (gff herdr.server.enabled=false there) — `s` for a plain ssh session", m.cursor)
+				return m, nil
 			}
 			return m, herdrShell(bin, m.cursor)
 		}

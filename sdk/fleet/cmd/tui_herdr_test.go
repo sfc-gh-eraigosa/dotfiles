@@ -205,3 +205,47 @@ func TestShiftSOutsideHerdrNeverListsMachines(t *testing.T) {
 		t.Fatal("expected the --remote handoff")
 	}
 }
+
+// A host whose herdr server is turned off: S explains, inside herdr and out,
+// instead of handing the terminal to a client the host's guard will refuse.
+func TestShiftSOnAHostWithItsServerTurnedOffExplains(t *testing.T) {
+	off := func(string) (bool, bool) { return true, true }
+
+	m := insideHerdr(map[string]bool{"other": true}, nil)
+	m.herdrServerOff = off
+	mm, cmd := send(m, "S")
+	if cmd != nil {
+		t.Fatal("inside herdr: a disabled host must not be handed to herdr machine add")
+	}
+	if !strings.Contains(mm.status, "a") || !strings.Contains(mm.status, "herdr.server.enabled=false") {
+		t.Fatalf("inside herdr: status must name the host and the flag, got %q", mm.status)
+	}
+
+	m = testModel("a")
+	m.cursor = "a"
+	m.herdrBin = func() string { return "/h/opt/bin/herdr" }
+	m.herdrServerOff = off
+	mm, cmd = send(m, "S")
+	if cmd != nil {
+		t.Fatal("outside herdr: a disabled host must not be handed to herdr --remote")
+	}
+	if !strings.Contains(mm.status, "turned off") || !strings.Contains(mm.status, "`s`") {
+		t.Fatalf("outside herdr: status must say why and point at plain ssh, got %q", mm.status)
+	}
+}
+
+// An already saved host is never probed (no ssh on the keystroke for it), and
+// a host that does not answer is handed off as before.
+func TestShiftSProbesOnlyWhenItWouldHandOff(t *testing.T) {
+	asked := 0
+	m := insideHerdr(map[string]bool{"a": true}, nil)
+	m.herdrServerOff = func(string) (bool, bool) { asked++; return true, true }
+	if _, cmd := send(m, "S"); cmd != nil || asked != 0 {
+		t.Fatalf("a saved host: cmd=%v probes=%d, want no handoff and no probe", cmd != nil, asked)
+	}
+	m = insideHerdr(map[string]bool{"other": true}, nil)
+	m.herdrServerOff = func(string) (bool, bool) { return true, false } // did not answer
+	if mm, cmd := send(m, "S"); cmd == nil || mm.status != "" {
+		t.Fatalf("an unanswered probe must not block the handoff (status %q)", mm.status)
+	}
+}

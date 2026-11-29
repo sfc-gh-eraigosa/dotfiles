@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/fleet/internal/herdrmach"
+	"github.com/sfc-gh-eraigosa/dotfiles/sdk/fleet/internal/runner"
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/fleet/internal/sshconf"
 	"github.com/spf13/cobra"
 )
@@ -25,6 +26,10 @@ const (
 	herdrNeedsApproval = "needs-approval"
 	herdrFailed        = "failed"
 	herdrWouldAdd      = "would-add"
+	// herdrDisabled: the host's operator turned its herdr server off (gff
+	// herdr.server.enabled=false). Not added, and not a failure: it is the
+	// state that was asked for.
+	herdrDisabled = "disabled"
 )
 
 // herdrSyncResult is one host's outcome; it is also the --json row.
@@ -43,6 +48,9 @@ type herdrSyncDeps struct {
 	list     func(bin string) herdrmach.Runner // runs `herdr machine list --json` through bin
 	tty      func() bool                       // someone is there to answer herdr's prompts
 	add      func(argv []string) error         // runs `herdr machine add` attached to the terminal
+	// serverOff asks a host over ssh whether its herdr server is turned off.
+	// known is false when the host did not answer; nil means never ask.
+	serverOff func(alias string) (off, known bool)
 }
 
 // herdrListTimeout bounds `herdr machine list`; the tui runs it on a keystroke.
@@ -73,10 +81,11 @@ func defaultHerdrSyncDeps() herdrSyncDeps {
 			}
 			return sshconf.Parse(raw, flagMarker)
 		},
-		local:    detectLocal,
-		herdrBin: func() string { return localHerdr(exec.LookPath, fileExists, os.Getenv("HOME")) },
-		list:     func(bin string) herdrmach.Runner { return herdrExec{bin: bin} },
-		tty:      stdinIsTerminal,
+		local:     detectLocal,
+		herdrBin:  func() string { return localHerdr(exec.LookPath, fileExists, os.Getenv("HOME")) },
+		list:      func(bin string) herdrmach.Runner { return herdrExec{bin: bin} },
+		tty:       stdinIsTerminal,
+		serverOff: herdrServerOff,
 		add: func(argv []string) error {
 			// herdr may prompt to prepare the remote install, so it gets the
 			// terminal. Its stdout goes to stderr to keep ours (and --json)
@@ -87,6 +96,20 @@ func defaultHerdrSyncDeps() herdrSyncDeps {
 		},
 	}
 }
+
+// herdrServerOff is the production serverOff: one unattended ssh command. A
+// host that cannot be reached is "not known", and the caller carries on as it
+// did before this check existed.
+func herdrServerOff(alias string) (off, known bool) {
+	out, err := runner.Exec{}.Run(alias, herdrmach.ServerOffProbe())
+	if err != nil {
+		return false, false
+	}
+	return herdrmach.ParseServerOff(out)
+}
+
+// herdrDisabledDetail is what both the CLI and the tui say about such a host.
+const herdrDisabledDetail = "its herdr server is turned off (gff herdr.server.enabled=false there); not added"
 
 // herdrSyncTargets picks the hosts to sync. With no names it is every
 // in-fleet host except this machine (herdr cannot save itself). Names are
@@ -164,6 +187,10 @@ func runHerdrSync(ctx context.Context, d herdrSyncDeps, names []string, dryRun, 
 				name = m.Target
 			}
 			r.Result, r.Detail = herdrAlready, "saved as "+name
+		case herdrHostOff(d, alias):
+			// Its guard would refuse the server herdr machine add needs, so the
+			// add could only fail, on every sync, for as long as it stays off.
+			r.Result, r.Detail = herdrDisabled, herdrDisabledDetail
 		case dryRun:
 			r.Result, r.Detail = herdrWouldAdd, cmdline
 		case !tty:
@@ -190,6 +217,15 @@ func runHerdrSync(ctx context.Context, d herdrSyncDeps, names []string, dryRun, 
 		}
 	}
 	return nil
+}
+
+// herdrHostOff is true only for a host that answered and said off.
+func herdrHostOff(d herdrSyncDeps, alias string) bool {
+	if d.serverOff == nil {
+		return false
+	}
+	off, known := d.serverOff(alias)
+	return known && off
 }
 
 func writeHerdrSync(out io.Writer, results []herdrSyncResult, asJSON bool) error {
@@ -222,10 +258,13 @@ var herdrSyncCmd = &cobra.Command{
 	Long: `Save every in-fleet host (or the named ones) as a herdr saved machine, so it
 appears in the herdr you already have open; switch to it with prefix+w.
 
-Each host is reported as already, saved, needs-approval or failed. herdr may
-prompt before preparing a remote, so without a terminal nothing is added and
-the command to run is printed instead. Additive only: machines are never
-removed. Exits non-zero when any host is needs-approval or failed.`,
+Each host is reported as already, saved, disabled, needs-approval or failed.
+herdr may prompt before preparing a remote, so without a terminal nothing is
+added and the command to run is printed instead. A host whose herdr server is
+turned off (gff set herdr.server.enabled false on that host) is reported as
+disabled and left alone. Additive only: machines are never removed, so a
+disabled host you saved earlier stays until you remove it yourself (herdr
+machine remove). Exits non-zero when any host is needs-approval or failed.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runHerdrSync(cmd.Context(), defaultHerdrSyncDeps(), args, herdrSyncDryRun, flagJSON, cmd.OutOrStdout())
 	},

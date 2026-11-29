@@ -75,3 +75,40 @@ func Saved(ms []Machine, alias string) (Machine, bool) {
 func AddArgv(alias string) []string {
 	return []string{"herdr", "machine", "add", alias, "--label", alias}
 }
+
+// ServerGuardMarker is the line install_herdr.sh writes into the guard script
+// it puts at ~/.local/bin/herdr on a host whose operator ran
+// `gff set herdr.server.enabled false` (opt/scripts/system/install_herdr.sh).
+// The guard refuses to start a herdr server, so saving such a host as a
+// machine can only fail. The two strings must stay the same.
+const ServerGuardMarker = "herdr-server-guard, managed by dotfiles"
+
+const (
+	serverOffAnswer = "herdr-server=off"
+	serverOnAnswer  = "herdr-server=on"
+)
+
+// ServerOffProbe is the command to run ON a host to learn whether its herdr
+// server is turned off. It always prints one of two words, so "the host has
+// no guard" (an answer) is never confused with "the host did not answer"
+// (ssh failed, nothing printed). POSIX sh; the marker has no shell
+// metacharacters.
+func ServerOffProbe() string {
+	return `if grep -qs '` + ServerGuardMarker + `' "$HOME/.local/bin/herdr"; then echo ` +
+		serverOffAnswer + `; else echo ` + serverOnAnswer + `; fi`
+}
+
+// ParseServerOff reads ServerOffProbe's output. known is false when the
+// output is neither answer (a login banner only, an empty reply): the caller
+// then does not know, and must not treat the host as off.
+func ParseServerOff(out string) (off, known bool) {
+	for _, l := range strings.Split(out, "\n") {
+		switch strings.TrimSpace(l) {
+		case serverOffAnswer:
+			return true, true
+		case serverOnAnswer:
+			return false, true
+		}
+	}
+	return false, false
+}
