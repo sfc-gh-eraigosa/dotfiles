@@ -390,7 +390,12 @@ fpath+=~/.zsh/completions
 export PYENV_ROOT="$HOME/.pyenv"
 [[ -d $PYENV_ROOT/bin ]] && export PATH="$PYENV_ROOT/bin:$PATH"
 if command -v pyenv &>/dev/null; then
-  eval "$(pyenv init - zsh)"
+  # --no-rehash, then the shim rehash in the background: the shims are still
+  # rewritten at every shell start, but the prompt does not wait for it.
+  # pyenv's rehash only adds and replaces shims. rbenv's can delete them all
+  # first, so rbenv below still waits; goenv (~/.goenv.sh) checks first.
+  eval "$(pyenv init - --no-rehash zsh)"
+  ( command pyenv rehash >/dev/null 2>&1 & )
 fi
 
 # rbenv setup

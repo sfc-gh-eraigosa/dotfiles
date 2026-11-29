@@ -16,6 +16,11 @@
 # Hermetic: a temp HOME with a stub nvm; no real node is touched.
 # Run: bash opt/profiles/nvm_default_node_test.sh
 set -u
+# Debian's bash reads /etc/bash.bashrc when its stdin is a socket (it takes
+# itself for an ssh command), even under `bash -c`. A harness that runs this
+# test with a socket on stdin then got that file's PATH entries (nix) in the
+# two bash cases that compare PATH exactly: 2 of 30 failed, now and then.
+exec </dev/null
 
 SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "${SELF_DIR}/../.." && pwd)"
@@ -37,6 +42,12 @@ assert_eq "$(wc -l < "${TMP}/profile.block" | tr -d ' ')" "$(wc -l < "${TMP}/bas
 assert_eq "$(cmp -s "${TMP}/bashrc.block" "${TMP}/profile.block" && echo same || echo differ)" "same" "the .bashrc block and the generated-profile block are identical"
 assert_eq "$([ -s "${TMP}/profile.block" ] && echo found || echo empty)" "found" "the block is present"
 BLOCK="${TMP}/profile.block"
+# nvm reaches the block the way it ships: through the nvm-lazy block before it
+# (stubs in bash and zsh, nvm.sh read at once in dash). nvm_lazy_test.sh tests
+# that block on its own.
+LAZY="${TMP}/lazy.block"
+sed -n '/# >>> nvm-lazy/,/# <<< nvm-lazy/p' "${REPO_ROOT}/opt/scripts/system/antigravity_install.sh" > "${LAZY}"
+assert_eq "$([ -s "${LAZY}" ] && echo found || echo empty)" "found" "the nvm-lazy block is present"
 
 # make_home <name> <default alias> <what `nvm version default` answers> <installed...> -> HOME
 make_home() {
@@ -62,7 +73,7 @@ node_seen() {
     _sh="$1"; _home="$2"; _extra="${3:-}"
     env -i HOME="${_home}" PATH="${_extra:+${_extra}:}${EMPTY}" "$(command -v "${_sh}")" -c "
         NVM_DIR=\"\$HOME/.nvm\"
-        . \"\$NVM_DIR/nvm.sh\"
+        . '${LAZY}'
         . '${BLOCK}'
         if command -v node >/dev/null 2>&1; then node; else echo none; fi
         if command -v claude >/dev/null 2>&1; then claude; else echo none; fi
@@ -91,7 +102,7 @@ for sh in bash zsh dash; do
     #    nothing is added again and nvm is not asked.
     H=$(make_home "${sh}-nested" 'lts/*' v26.13.1 v26.13.1)
     out=$(env -i HOME="${H}" PATH="${H}/.nvm/versions/node/v26.13.1/bin:${EMPTY}" "$(command -v "${sh}")" -c "
-        NVM_DIR=\"\$HOME/.nvm\"; . \"\$NVM_DIR/nvm.sh\"; . '${BLOCK}'; printf '%s' \"\$PATH\"" 2>&1)
+        NVM_DIR=\"\$HOME/.nvm\"; . '${LAZY}'; . '${BLOCK}'; printf '%s' \"\$PATH\"" 2>&1)
     assert_eq "${out}" "${H}/.nvm/versions/node/v26.13.1/bin:${EMPTY}" "${sh}: nvm's bin already on PATH is not added twice"
     assert_eq "$([ -e "${H}/nvm.calls" ] && echo asked || echo not-asked)" "not-asked" "${sh}: ... and nvm is not asked"
 
@@ -108,6 +119,22 @@ for sh in bash zsh dash; do
     out=$(env -i HOME="${TMP}/${sh}-nonvm" PATH="${EMPTY}" "$(command -v "${sh}")" -c "
         NVM_DIR=\"\$HOME/.nvm\"; . '${BLOCK}'; echo \"rc=\$? path=\$PATH\"" 2>&1)
     assert_eq "${out}" "rc=0 path=${EMPTY}" "${sh}: without nvm the block does nothing"
+    # 8. The usual default, lts/*, is an alias chain on disk (default -> lts/*
+    #    -> lts/<name> -> a version). The block follows it itself: asking nvm
+    #    meant reading nvm.sh at every shell start.
+    H=$(make_home "${sh}-chain" 'lts/*' WRONG v24.18.0 v26.13.1)
+    mkdir -p "${H}/.nvm/alias/lts"; echo 'lts/krypton' > "${H}/.nvm/alias/lts/*"; echo 'v24.18.0' > "${H}/.nvm/alias/lts/krypton"
+    assert_eq "$(node_seen "${sh}" "${H}")" "v24.18.0 claude-of-v24.18.0 leftover=unset" "${sh}: default=lts/* is followed through the alias files"
+    assert_eq "$([ -e "${H}/nvm.calls" ] && echo asked || echo not-asked)" "not-asked" "${sh}: ... without asking nvm"
+    out=$(env -i HOME="${H}" PATH="${EMPTY}" "$(command -v "${sh}")" -c "
+        NVM_DIR=\"\$HOME/.nvm\"; . '${LAZY}'; . '${BLOCK}'; echo \"hop=\${_nvm_hop-unset}\"" 2>&1)
+    assert_eq "${out}" "hop=unset" "${sh}: ... and leaves no loop variable behind"
+
+    # 9. A chain that ends at something that is not a version (an alias that
+    #    points at itself, or at `node`): nvm is asked, as before.
+    H=$(make_home "${sh}-loop" 'mine' v26.13.1 v26.13.1)
+    echo 'mine' > "${H}/.nvm/alias/mine"
+    assert_eq "$(node_seen "${sh}" "${H}")" "v26.13.1 claude-of-v26.13.1 leftover=unset" "${sh}: a chain that never reaches a version falls back to nvm"
 done
 
 _test_report
