@@ -224,14 +224,19 @@ if command -v pyenv 1>/dev/null 2>&1; then
         export PATH="$PYENV_ROOT/shims:$PATH"
     else
         # Full pyenv initialization
-        eval "$(pyenv init -)"
+        # --no-rehash, then the shim rehash in the background: the shims are
+        # still rewritten at every shell start, but the prompt does not wait
+        # for it (same for rbenv below, and goenv in ~/.goenv.sh).
+        eval "$(pyenv init - --no-rehash)"
+        ( command pyenv rehash >/dev/null 2>&1 & )
     fi
 fi
 
 # rbenv setup
 [ -d "$HOME/.rbenv/bin" ] && export PATH="$HOME/.rbenv/bin:$PATH"
 if command -v rbenv 1>/dev/null 2>&1; then
-    eval "$(rbenv init -)"
+    eval "$(rbenv init - --no-rehash)"
+    ( command rbenv rehash >/dev/null 2>&1 & )
 fi
 
 # source any secrets
@@ -254,7 +259,26 @@ if [[ "$EDITOR_TERMINAL" == "true" ]]; then
     fi
 else
     # Full NVM initialization
-    [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh" --no-use  # loads nvm without the slow `nvm use default`
+    # >>> nvm-lazy (identical in opt/profiles/.bashrc and the profile
+    # antigravity_install.sh writes; nvm_lazy_test.sh holds them equal)
+    # nvm.sh is about 4,500 lines. Reading it cost 0.2-0.5 s per shell on a Pi 5
+    # (seconds when the SD card had to be read), and a zsh login shell read it
+    # twice (~/.profile, then ~/.zshrc). So it is read on first use: `nvm`, and
+    # `nvm_ls` (what nvm's tab completion calls), are stubs that read nvm.sh,
+    # still with --no-use, and then run the real function. --no-use is set as the
+    # positional parameter because dash's `.` passes no arguments. Once nvm is
+    # loaded (nvm_version exists) the stubs are not put back.
+    if [ -s "$NVM_DIR/nvm.sh" ] && ! command -v nvm_version >/dev/null 2>&1; then
+        _nvm_lazy() {
+            unset -f nvm nvm_ls
+            [ -s "$NVM_DIR/nvm.sh" ] || return 127
+            set -- --no-use
+            \. "$NVM_DIR/nvm.sh" "$@"
+        }
+        nvm() { _nvm_lazy && nvm "$@"; }
+        nvm_ls() { _nvm_lazy && nvm_ls "$@"; }
+    fi
+    # <<< nvm-lazy
     # >>> nvm-default-node (identical in opt/profiles/.bashrc and the profile
     # antigravity_install.sh writes; nvm_default_node_test.sh holds them equal)
     # --no-use leaves nvm's default version off PATH, and with it `npm` and every

@@ -31,8 +31,10 @@ make_home() {
 #!/bin/sh
 case "$1" in
     init) # a shell function, like the real init, so `goenv shell X` sets GOENV_VERSION
+        shift; echo "$*" > "${GOENV_ROOT}/init.args"
         echo 'goenv() { if [ "$1" = shell ]; then export GOENV_VERSION="$2"; else command goenv "$@"; fi; }' ;;
     global) cat "${GOENV_ROOT}/version" ;;
+    rehash) echo "rehash $2" >> "${GOENV_ROOT}/rehash.calls" ;;
     versions) ls "${GOENV_ROOT}/versions" | sort -V ;;
 esac
 STUB
@@ -98,6 +100,17 @@ for sh in bash zsh; do
     out=$(env -i HOME="${H}" PATH=/usr/bin:/bin TERM_PROGRAM=vscode GOMODCACHE=/elsewhere "${sh}" -c "
         . '${GOENV_SH}'; printf '%s' \"\${GOMODCACHE:-}\"" 2>/dev/null)
     assert_eq "${out}" "/elsewhere" "${sh}: a GOMODCACHE already set is left alone"
+
+    # 8. The shell does not wait for the shim rehash, and nothing is dropped:
+    #    init is asked for --no-rehash, GOROOT/GOPATH are still set before the
+    #    profile returns (rehash --only-manage-paths), and the shims are still
+    #    rewritten, in the background.
+    H=$(make_home "${sh}-rehash" 1.27.4 1.27.4)
+    out=$(env -i HOME="${H}" PATH=/usr/bin:/bin TERM_PROGRAM=vscode "${sh}" -c "
+        . '${GOENV_SH}'; cat \"\${GOENV_ROOT}/init.args\"; grep -c -- '--only-manage-paths' \"\${GOENV_ROOT}/rehash.calls\"" 2>/dev/null | tr '\n' ' ')
+    assert_eq "${out}" "- --no-rehash ${sh} 1 " "${sh}: init runs with --no-rehash and the paths are managed before the profile returns"
+    _n=0; until grep -qx 'rehash ' "${H}/.goenv/rehash.calls" 2>/dev/null || [ "${_n}" -ge 50 ]; do sleep 0.1; _n=$((_n + 1)); done
+    assert_eq "$(grep -cx 'rehash ' "${H}/.goenv/rehash.calls")" "1" "${sh}: the shims are still rehashed, once, in the background"
 done
 
 # 5. A login shell (.profile, no .goenv.sh) finds go in $HOME/.goenv/shims,
