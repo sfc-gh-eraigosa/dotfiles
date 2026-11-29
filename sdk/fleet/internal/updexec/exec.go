@@ -399,6 +399,11 @@ type Executor struct {
 	NoRestore, Reset, NoRetry bool
 	Timeout                   time.Duration // >0 overrides every batch step (--timeout)
 
+	// Transport names how a host is reached when that is worth recording:
+	// "local" when fleet runs the steps in place because the host is the
+	// machine it is running on. Nil or "" is ssh, and the header says nothing.
+	Transport func(host string) string
+
 	// runCtx is RunHostCtx's context, carried on the value receiver so every
 	// step, retry and backoff of that one run sees it. Unexported: a caller
 	// cancels through RunHostCtx, never by building an Executor around one.
@@ -478,8 +483,14 @@ func (e Executor) RunHost(host string, p updplan.Plan) HostReport {
 func (e Executor) RunHostCtx(ctx context.Context, host string, p updplan.Plan) HostReport {
 	e.runCtx = ctx
 	started := e.now()
-	header := fmt.Sprintf("fleet update — host=%s plan=%s mode=%s started=%s",
-		host, p.Source, e.modeLabel(), started.Format(time.RFC3339))
+	via := ""
+	if e.Transport != nil {
+		if t := e.Transport(host); t != "" {
+			via = " via=" + t
+		}
+	}
+	header := fmt.Sprintf("fleet update — host=%s plan=%s mode=%s%s started=%s",
+		host, p.Source, e.modeLabel(), via, started.Format(time.RFC3339))
 	w, path := e.out().Open(host, header)
 	// Tee every batch line the lane produces into w, in addition to whatever
 	// Line callback the caller already set (cmd echoes to stdout; the TUI

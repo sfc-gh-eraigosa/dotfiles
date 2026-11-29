@@ -75,6 +75,7 @@ func buildExecutor(r runner.Runner, out updexec.Output, local updplan.Local, pla
 	return updexec.Executor{
 		IO:        io,
 		Out:       out,
+		Transport: transportOf(r),
 		Local:     local,
 		NoRestore: flagUpdateNoRestore,
 		Reset:     flagUpdateReset,
@@ -86,7 +87,7 @@ func buildExecutor(r runner.Runner, out updexec.Output, local updplan.Local, pla
 // runUpdate resolves the plan and flags, then runs every host serially
 // (interactive steps cannot share a terminal) through the plan executor.
 func runUpdate(cmd *cobra.Command, hosts []string) error {
-	return runUpdateWith(cmd.OutOrStdout(), hosts, runner.Exec{}, newRunLogOutput())
+	return runUpdateWith(cmd.OutOrStdout(), hosts, selfAwareRunner(), newRunLogOutput())
 }
 
 // inputPreambleOrFail is inputPreamble for a lane that has already started:

@@ -95,7 +95,7 @@ func (e Exec) RunBridgeCtx(ctx context.Context, host string, forwards []Forward)
 // is returned in ExitCode with a nil error; a context that expires returns
 // ctx.Err() so a hung command is distinguishable from one that failed.
 func (e Exec) RunCtx(ctx context.Context, host, stdin string, argv ...string) (provider.ExecResult, error) {
-	c := sshCmd(ctx, append(e.baseArgs(host), argv...))
+	c := e.cmd(ctx, host, e.baseArgs(host), argv)
 	c.Stdin = strings.NewReader(stdin)
 	var out, errb bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errb

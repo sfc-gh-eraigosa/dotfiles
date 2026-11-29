@@ -43,6 +43,8 @@ facts. `opt/scripts/system/install-stamp.sh` now records the second one; this to
 | `cmd/tui_cmds.go` | tea.Cmd producers: poll, precheck, background update, handoffs |
 | `cmd/plan_badge.go` | the header's `📦 <repo>:<entry> (<sha>)` badge — `updplan.Plan.Entry()` (baseline repo's last run step, `+N` other runs) and `resolveEntrySHA`, the commit `u` would deliver (`origin/<branch>`, `--update-ref` included) |
 | `cmd/local.go` | "which of these rows is the machine I am typing on" — `detectLocal` (the one impure edge) + the pure `isLocalHost` match, and the `⌂` glyph / colour the header badge and the row share |
+| `cmd/local_exec.go` | "would ssh to this alias land back here, as me" — `selfAwareRunner` (what `update`, `tui` and `status` use), `runsHere` (the pure decision over `ssh -G` output: user, port 22, no proxy, then `isLocalHost`), `newLocalMatcher` (one `ssh -G` per alias), `transportOf` (the capture header's `via=local`) |
+| `internal/runner/local.go` | the local lane: `Exec.Local`, `Exec.cmd` (the one fork between ssh and a local shell), `newLocalCmd` (`$SHELL -c "<argv joined>"` in `$HOME`), `FLEET_NO_LOCAL` |
 | `internal/sshconf` | parse **and edit** `~/.ssh/config` (the only inventory) |
 | `internal/stamp` | parse the install stamp |
 | `internal/drift` | classify drift + format age (`now` injected — never `time.Now()`) |
@@ -423,6 +425,26 @@ I/O are all injected), so the decision surface is unit-tested without opening a 
   in ITS OWN environment, so nothing on the remote needs to change. Everything else
   (`SSH_AUTH_SOCK`, `PATH`, `HOME`, …) passes through untouched. Pinned by
   `TestFilteredEnvDropsLocaleKeepsEverythingElse`, `TestEverySSHSiteUsesFilteredEnv`.
+- **fleet never sshes to the machine it is running on (update, tui, status).** A host
+  that is this machine runs its commands in a local shell through `runner.Exec.cmd`, the
+  one fork between the two transports. The reason is the session, not the round trip: sshd
+  on macOS hands out a session that cannot read the login keychain (`security: User
+  interaction is not allowed`), so git's `osxkeychain` helper has no answer, the fetch
+  falls back to a prompt with no terminal, and `sync` fails with `could not read Username
+  for 'https://github.com'` — on the operator's own machine only, and only for a private
+  repo. The local lane keeps ssh's contract exactly (argv joined by spaces, the user's
+  `$SHELL -c`, cwd `$HOME`), so every script builder is unchanged. **The decision is
+  stricter than the dashboard's highlight**: `isLocalHost` costs a colour when wrong;
+  `runsHere` runs a script, so it reads `ssh -G` and refuses a different `user`, any port
+  but 22 (a container or VM published on this machine), and any `ProxyJump` /
+  `ProxyCommand`. `Exec.Local` is nil on the zero `Exec`, so every other command (keys,
+  config, enroll, trust, wake's relay, bridges) still goes over ssh. `FLEET_NO_LOCAL=1`
+  is the way back, and the A/B for a suspected regression. Pinned by
+  `TestALocalHostRunsInPlaceOnEveryDirectLane`, `TestARemoteHostStillGoesOverSSH`,
+  `TestRelayAndBridgeNeverRunLocally`, `TestLocalCommandKeepsTheSSHContract`,
+  `TestLocalIsOptInAndCanBeSwitchedOff`,
+  `TestRunsHereOnlyWhenSSHWouldLandBackOnThisMachineAsThisUser`,
+  `TestLocalMatcherResolvesEachAliasOnce`, `TestHeaderNamesTheLocalTransport`.
 - **A missing `~/.ssh/config` is an EMPTY fleet, not a failure.** Every command reads the
   inventory through `readConfig`; four of them once used `os.ReadFile` directly and treated
   "missing" as fatal, which made `fleet` refuse to start on precisely the fresh machine that

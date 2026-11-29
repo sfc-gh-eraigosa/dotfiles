@@ -374,6 +374,30 @@ func TestRunHostRunsStepsInOrderWithDurations(t *testing.T) {
 	}
 }
 
+// A step that ran in place instead of over ssh says so in the capture
+// header; the ordinary ssh case keeps the header it always had.
+func TestHeaderNamesTheLocalTransport(t *testing.T) {
+	for _, c := range []struct {
+		transport func(string) string
+		want      bool
+	}{
+		{func(string) string { return "local" }, true},
+		{func(string) string { return "" }, false},
+		{nil, false},
+	} {
+		io := newFakeIO().
+			on("git rev-parse --git-dir", cleanPrecheck, nil).
+			on("orig=$(git symbolic-ref", "fleet: orig=main", nil)
+		io.onInteractive("install.sh", nil)
+		out := newRecordingOutput()
+		Executor{IO: io, Out: out, Transport: c.transport}.RunHost("alpha", defaultTestPlan())
+		header := strings.SplitN(out.text("alpha"), "\n", 2)[0]
+		if got := strings.Contains(header, " via=local "); got != c.want {
+			t.Errorf("header %q: via=local present = %v, want %v", header, got, c.want)
+		}
+	}
+}
+
 func TestNotesAreParsedFromFleetLines(t *testing.T) {
 	io := newFakeIO().
 		on("git rev-parse --git-dir", cleanPrecheck, nil).

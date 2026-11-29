@@ -8,7 +8,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/fleet/internal/featflag"
-	"github.com/sfc-gh-eraigosa/dotfiles/sdk/fleet/internal/runner"
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/fleet/internal/sshconf"
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/fleet/internal/updplan"
 	"github.com/spf13/cobra"
@@ -94,7 +93,7 @@ var tuiCmd = &cobra.Command{
 		}
 		// No synchronous probing here: the model opens instantly and streams
 		// rows in as each host answers (spec F1).
-		r := runner.Exec{}
+		r := selfAwareRunner()
 		m := newTUIModel(selectHosts(all, nil), r, base, time.Now(), tuiUpdateRef, tuiJobs, plan)
 		m.wake = newWaker(r, p)
 		// Who are WE? Detected here, at the one impure edge, and handed to the

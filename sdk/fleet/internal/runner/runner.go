@@ -176,6 +176,12 @@ type Exec struct {
 	User           string
 	Identities     []string
 	ScanKnownHosts []string
+	// Local answers "is this alias the machine fleet is running on?". When it
+	// says yes the command runs in a local shell instead of over ssh (see
+	// cmd in local.go). Nil — the zero Exec — means no host is local. The
+	// relay (RunVia) and bridge lanes never consult it: both exist to cross
+	// a network.
+	Local func(host string) bool
 }
 
 // scanTrustArgs is the probe-only policy described on Exec.
@@ -257,12 +263,12 @@ func (e Exec) baseArgs(host string) []string {
 func (e Exec) interactiveArgs(host string) []string { return InteractiveArgs(host) }
 
 func (e Exec) Run(host string, argv ...string) (string, error) {
-	out, err := sshCmd(context.Background(), append(e.baseArgs(host), argv...)).Output()
+	out, err := e.cmd(context.Background(), host, e.baseArgs(host), argv).Output()
 	return strings.TrimSpace(string(out)), err
 }
 
 func (e Exec) RunInteractive(host string, argv ...string) error {
-	c := sshCmd(context.Background(), append(e.interactiveArgs(host), argv...))
+	c := e.cmd(context.Background(), host, e.interactiveArgs(host), argv)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return c.Run()
 }
@@ -276,7 +282,7 @@ func (e Exec) RunInteractive(host string, argv ...string) error {
 // actually stop the child holding the terminal (and, transitively, the
 // clone a later restore step needs).
 func (e Exec) RunInteractiveCtx(ctx context.Context, host string, argv ...string) error {
-	c := sshCmd(ctx, append(e.interactiveArgs(host), argv...))
+	c := e.cmd(ctx, host, e.interactiveArgs(host), argv)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 	c.WaitDelay = waitDelay
 	return c.Run()
@@ -316,7 +322,7 @@ func (e Exec) RunVia(peer, host string, argv ...string) (string, error) {
 
 func (e Exec) RunStdin(host, stdin string, argv ...string) (string, error) {
 	base := e.baseArgs(host)
-	c := sshCmd(context.Background(), append(base, argv...))
+	c := e.cmd(context.Background(), host, base, argv)
 	c.Stdin = strings.NewReader(stdin)
 	// CombinedOutput: sudo writes its failure text to stderr, and that text is
 	// the whole diagnosis when authentication fails.
@@ -339,7 +345,7 @@ func (e Exec) RunStream(host, stdin string, argv ...string) (<-chan string, <-ch
 // time.
 func (e Exec) RunStreamCtx(ctx context.Context, host, stdin string, argv ...string) (<-chan string, <-chan error) {
 	base := e.baseArgs(host)
-	c := sshCmd(ctx, append(base, argv...))
+	c := e.cmd(ctx, host, base, argv)
 	c.Stdin = strings.NewReader(stdin)
 	return streamCombined(c)
 }
@@ -424,7 +430,7 @@ func streamSplit(c *exec.Cmd) (<-chan Line, <-chan error) {
 
 // RunSplitStreamCtx is RunStreamCtx with the two streams kept apart.
 func (e Exec) RunSplitStreamCtx(ctx context.Context, host, stdin string, argv ...string) (<-chan Line, <-chan error) {
-	c := sshCmd(ctx, append(e.baseArgs(host), argv...))
+	c := e.cmd(ctx, host, e.baseArgs(host), argv)
 	c.Stdin = strings.NewReader(stdin)
 	return streamSplit(c)
 }

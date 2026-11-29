@@ -432,6 +432,20 @@ reported at the end.
 `fleet update` — `fetch` → checkout `main` → `merge --ff-only` → `./install.sh`
 over `ssh -t` — byte for byte on the wire.
 
+**The machine you are sitting at is updated in place, not over ssh.** When a
+host turns out to be the machine `fleet` is running on, `update`, `status` and
+the dashboard run its commands in a local shell: your own shell, started in
+your home directory, with the same script text ssh would have carried. A
+machine that reaches itself over ssh gets a session with no desktop behind it,
+and on macOS that session cannot read the login keychain, so a private HTTPS
+remote failed its `sync` step with `could not read Username for
+'https://github.com'` while every other host passed. A host counts as this
+machine only when `ssh -G <alias>` says the connection would land here as you:
+the address is one of this machine's (or loopback, or the name is its
+hostname), the user is you, the port is 22, and there is no `ProxyJump` or
+`ProxyCommand`. Anything else stays on ssh. The capture header of such a run
+carries `via=local`. `FLEET_NO_LOCAL=1` sends every host over ssh again.
+
 ```sh
 fleet update web-01                          # built-in plan, or your fleet.yaml if present
 fleet update web-01 --ref v1.2.0             # point the (sole / dotfiles) repo at a tag or branch
@@ -1246,6 +1260,8 @@ against real machines:
 - A failed step blocks its dependents, never its siblings; a host is put back on its
   original branch by default; interactive steps never auto-retry.
 - Failures are named per host and reflected in the exit code.
+- A host is run in place only when ssh itself would land back on this machine as this
+  user (address or name, user, port 22, no proxy); any doubt keeps it on ssh.
 - Wake never mutates a target: ICMP, `$SSH_CONNECTION`, and the probe, nothing else.
 - Only a direct re-probe can report a host woken — a working relay is not enough.
 - A changed host key is never accepted silently: `fleet trust` needs the alias typed
