@@ -604,5 +604,5 @@ sets:
   - area: herdr
     features:
       - path: herdr.server.enabled
-        description: "Whether herdr's server may run on this host. On by default. gff set herdr.server.enabled false keeps it stopped without uninstalling herdr: the remote entry point (~/.local/bin/herdr) becomes a guard that refuses remote clients' attempts to start the server (they otherwise restart it on every reconnect) and a running server is stopped. Applied by install.sh, or at once by `install_herdr.sh server`. Typing herdr on the host itself still works."
+        description: "Whether herdr's server may run on this host. On by default. gff set herdr.server.enabled false keeps it stopped without uninstalling herdr: the remote entry point (~/.local/bin/herdr) becomes a guard that refuses remote clients' attempts to start the server (they otherwise restart it on every reconnect). Run `install_herdr.sh server` to apply it at once and stop a running server. install.sh's herdr step (install.tools.herdr on) writes or removes the guard on each run but never stops a running server. Typing herdr on the host itself still works."
         boolDefault: true
