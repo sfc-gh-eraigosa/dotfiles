@@ -8,8 +8,9 @@
 #
 # The block lives in two places (opt/profiles/.bashrc, and the profile that
 # opt/scripts/system/antigravity_install.sh writes to ~/.antigravity.profile).
-# This test holds the two copies identical and runs the block under bash, zsh
-# and dash (the generated profile is reached from ~/.profile at a GUI login).
+# This test holds the two copies identical and runs the block under bash and
+# zsh (lazy), and under dash (the generated profile is reached from ~/.profile
+# at a GUI login), where nvm.sh is read at once, as it always was.
 #
 # Hermetic: a temp HOME with a stub nvm.sh; no real nvm is touched.
 # Run: bash opt/profiles/nvm_lazy_test.sh
@@ -58,7 +59,7 @@ run() {
 }
 reads() { if [ -e "$1/nvm.reads" ]; then tr '\n' ';' < "$1/nvm.reads"; else printf none; fi; }
 
-for sh in bash zsh dash; do
+for sh in bash zsh; do
     command -v "${sh}" >/dev/null 2>&1 || { echo "SKIP: ${sh} not installed"; continue; }
 
     # 1. Starting a shell does not read nvm.sh, and `nvm` is still a command.
@@ -76,6 +77,11 @@ for sh in bash zsh dash; do
     H=$(make_home "${sh}-ls")
     assert_eq "$(run "${sh}" "${H}" 'nvm_ls node; nvm version')" "real-ls node real-nvm version" "${sh}: nvm_ls (tab completion) loads nvm as well"
     assert_eq "$(reads "${H}")" "read --no-use;" "${sh}: ... with one read"
+
+    # 3b. Called inside $(...), as the nvm-default-node block and nvm's own
+    #     completion do: it answers, and the shell itself still has a working nvm.
+    H=$(make_home "${sh}-subshell")
+    assert_eq "$(run "${sh}" "${H}" 'echo "$(nvm version default)"; nvm current')" "real-nvm version default real-nvm current" "${sh}: nvm inside \$(...) answers and nvm still works after"
 
     # 4. The caller's own positional parameters are untouched by the load.
     H=$(make_home "${sh}-args")
@@ -96,5 +102,21 @@ for sh in bash zsh dash; do
     mkdir -p "${TMP}/${sh}-nonvm"
     assert_eq "$(run "${sh}" "${TMP}/${sh}-nonvm" 'command -v nvm >/dev/null 2>&1 && echo has-nvm || echo no-nvm; echo "rc=$?"')" "no-nvm rc=0" "${sh}: without nvm the block does nothing"
 done
+
+# dash (and any shell that is neither bash nor zsh) reads nvm.sh at once, with
+# the same line as before. Its `.` passes no arguments, so nvm has always run
+# `nvm use default` at a GUI login; the desktop's NVM_BIN and PATH depend on it.
+if command -v dash >/dev/null 2>&1; then
+    H=$(make_home dash-eager)
+    assert_eq "$(run dash "${H}" 'nvm current')" "real-nvm current" "dash: nvm is the real function after the block"
+    assert_eq "$(reads "${H}")" "read ;" "dash: nvm.sh is read at once, once, and --no-use does not reach it (as before)"
+    H=$(make_home dash-twice)
+    assert_eq "$(run dash "${H}" ". '${BLOCK}'; nvm b")" "real-nvm b" "dash: reading the block again keeps the loaded nvm"
+    assert_eq "$(reads "${H}")" "read ;" "dash: ... and does not read nvm.sh again"
+    mkdir -p "${TMP}/dash-nonvm"
+    assert_eq "$(run dash "${TMP}/dash-nonvm" 'command -v nvm >/dev/null 2>&1 && echo has-nvm || echo no-nvm')" "no-nvm" "dash: without nvm the block does nothing"
+else
+    echo "SKIP: dash not installed"
+fi
 
 _test_report

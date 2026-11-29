@@ -50,11 +50,20 @@ __goenv_path_safe="$PATH"
 #    Go. The shell needs them, so it runs now.
 # 2. `command goenv rehash` rewrites every shim under $GOENV_ROOT/shims. That
 #    took 0.1 s per shell on a Pi 5 and 0.6 s when the SD card had to be read,
-#    and the shell does not need to wait for it: it runs in the background.
-#    A rehash already running holds goenv's lock and this one gives way.
+#    and the shell does not need to wait for it: it runs in the background,
+#    but only while the shims are current. When goenv's shim template changed
+#    (a goenv upgrade, a moved root) rehash first deletes every shim, and a
+#    shell that did not wait ran the system `go` or none in that window. So:
+#    a `go` shim written after goenv's rehash script and naming this root
+#    means current; anything else (Homebrew's layout included) waits, as before.
 eval "$(goenv init - --no-rehash "${_goenv_shell}")"
-goenv rehash --only-manage-paths 2>/dev/null || :
-( command goenv rehash >/dev/null 2>&1 & )
+goenv rehash --only-manage-paths || :
+if [ -f "$GOENV_ROOT/shims/go" ] && [ "$GOENV_ROOT/shims/go" -nt "$GOENV_ROOT/libexec/goenv-rehash" ] \
+   && grep -qF "$GOENV_ROOT" "$GOENV_ROOT/shims/go" 2>/dev/null; then
+    ( command goenv rehash >/dev/null 2>&1 & )
+else
+    command goenv rehash 2>/dev/null
+fi
 case ":${PATH}:" in
     *":/usr/bin:"*) : ;;                          # system PATH survived
     *) PATH="${PATH}:${__goenv_path_safe}" ;;     # init clobbered PATH; restore

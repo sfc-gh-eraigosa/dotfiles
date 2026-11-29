@@ -226,7 +226,9 @@ if command -v pyenv 1>/dev/null 2>&1; then
         # Full pyenv initialization
         # --no-rehash, then the shim rehash in the background: the shims are
         # still rewritten at every shell start, but the prompt does not wait
-        # for it (same for rbenv below, and goenv in ~/.goenv.sh).
+        # for it. pyenv's rehash only adds and replaces shims. rbenv's can
+        # delete them all first, so rbenv below still waits; goenv
+        # (~/.goenv.sh) checks first.
         eval "$(pyenv init - --no-rehash)"
         ( command pyenv rehash >/dev/null 2>&1 & )
     fi
@@ -235,8 +237,7 @@ fi
 # rbenv setup
 [ -d "$HOME/.rbenv/bin" ] && export PATH="$HOME/.rbenv/bin:$PATH"
 if command -v rbenv 1>/dev/null 2>&1; then
-    eval "$(rbenv init - --no-rehash)"
-    ( command rbenv rehash >/dev/null 2>&1 & )
+    eval "$(rbenv init -)"
 fi
 
 # source any secrets
@@ -263,20 +264,26 @@ else
     # antigravity_install.sh writes; nvm_lazy_test.sh holds them equal)
     # nvm.sh is about 4,500 lines. Reading it cost 0.2-0.5 s per shell on a Pi 5
     # (seconds when the SD card had to be read), and a zsh login shell read it
-    # twice (~/.profile, then ~/.zshrc). So it is read on first use: `nvm`, and
-    # `nvm_ls` (what nvm's tab completion calls), are stubs that read nvm.sh,
-    # still with --no-use, and then run the real function. --no-use is set as the
-    # positional parameter because dash's `.` passes no arguments. Once nvm is
+    # twice (~/.profile, then ~/.zshrc). So bash and zsh read it on first use:
+    # `nvm`, and `nvm_ls` (what nvm's tab completion calls), are stubs that read
+    # nvm.sh, still with --no-use, and then run the real function. Once nvm is
     # loaded (nvm_version exists) the stubs are not put back.
+    # Any other shell (dash, at a GUI login) reads it now, as before. dash's `.`
+    # passes no arguments, so --no-use never applied there and nvm has always run
+    # `nvm use default` at a GUI login: the desktop's NVM_BIN and PATH come from
+    # that, and it happens once per login, not per shell.
     if [ -s "$NVM_DIR/nvm.sh" ] && ! command -v nvm_version >/dev/null 2>&1; then
-        _nvm_lazy() {
-            unset -f nvm nvm_ls
-            [ -s "$NVM_DIR/nvm.sh" ] || return 127
-            set -- --no-use
-            \. "$NVM_DIR/nvm.sh" "$@"
-        }
-        nvm() { _nvm_lazy && nvm "$@"; }
-        nvm_ls() { _nvm_lazy && nvm_ls "$@"; }
+        if [ -n "${BASH_VERSION-}${ZSH_VERSION-}" ]; then
+            _nvm_lazy() {
+                unset -f nvm nvm_ls
+                [ -s "$NVM_DIR/nvm.sh" ] || return 127
+                \. "$NVM_DIR/nvm.sh" --no-use
+            }
+            nvm() { _nvm_lazy && nvm "$@"; }
+            nvm_ls() { _nvm_lazy && nvm_ls "$@"; }
+        else
+            \. "$NVM_DIR/nvm.sh" --no-use
+        fi
     fi
     # <<< nvm-lazy
     # >>> nvm-default-node (identical in opt/profiles/.bashrc and the profile
@@ -293,9 +300,20 @@ else
             if [ -d "$NVM_DIR/versions/node" ]; then
                 _nvm_default=""
                 [ -r "$NVM_DIR/alias/default" ] && read -r _nvm_default < "$NVM_DIR/alias/default"
+                # Follow the alias files with builtins, as nvm does (default -> lts/* ->
+                # lts/krypton -> v24.18.0), so the usual `lts/*` default needs no nvm:
+                # asking it meant reading nvm.sh at every shell start after all.
+                for _nvm_hop in 1 2 3 4; do
+                    case "$_nvm_default" in
+                        ""|v[0-9]*) break ;;
+                    esac
+                    [ -r "$NVM_DIR/alias/$_nvm_default" ] || break
+                    read -r _nvm_default < "$NVM_DIR/alias/$_nvm_default" || break
+                done
+                unset _nvm_hop
                 case "$_nvm_default" in
                     v[0-9]*) ;;                                           # an exact version
-                    *) _nvm_default=$(nvm version default 2>/dev/null || true) ;;   # lts/*, node, 24: ask nvm
+                    *) _nvm_default=$(nvm version default 2>/dev/null || true) ;;   # node, 24, a chain that ends nowhere: ask nvm
                 esac
                 if [ -n "$_nvm_default" ] && [ -x "$NVM_DIR/versions/node/$_nvm_default/bin/node" ]; then
                     if command -v node >/dev/null 2>&1; then

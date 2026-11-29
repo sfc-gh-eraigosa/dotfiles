@@ -32,14 +32,25 @@ make_home() {
 case "$1" in
     init) # a shell function, like the real init, so `goenv shell X` sets GOENV_VERSION
         shift; echo "$*" > "${GOENV_ROOT}/init.args"
-        echo 'goenv() { if [ "$1" = shell ]; then export GOENV_VERSION="$2"; else command goenv "$@"; fi; }' ;;
+        # and `goenv rehash ...` evals sh-rehash, which is how GOROOT/GOPATH get set
+        echo 'goenv() { if [ "$1" = shell ]; then export GOENV_VERSION="$2"; elif [ "$1" = rehash ]; then shift; eval "$(command goenv sh-rehash "$@")"; else command goenv "$@"; fi; }' ;;
+    sh-rehash) echo "sh-rehash $2" >> "${GOENV_ROOT}/rehash.calls"; echo 'export GOROOT="${GOENV_ROOT}/versions/managed"' ;;
     global) cat "${GOENV_ROOT}/version" ;;
-    rehash) echo "rehash $2" >> "${GOENV_ROOT}/rehash.calls" ;;
+    rehash) # the shim rewrite: slow, so a test can tell whether the shell waited
+        sleep "${STUB_REHASH_SLEEP:-0}"; echo "rehash $2" >> "${GOENV_ROOT}/rehash.calls" ;;
     versions) ls "${GOENV_ROOT}/versions" | sort -V ;;
 esac
 STUB
     chmod +x "${_h}/.goenv/bin/goenv"
     printf '%s' "${_h}"
+}
+
+# current_shims <home>: a `go` shim newer than goenv's rehash script that names
+# this root, which is what the profile takes as "the shims are current".
+current_shims() {
+    mkdir -p "$1/.goenv/libexec"; : > "$1/.goenv/libexec/goenv-rehash"
+    touch -t 202101010000 "$1/.goenv/libexec/goenv-rehash"
+    echo "export GOENV_ROOT=\"$1/.goenv\"" > "$1/.goenv/shims/go"
 }
 
 # effective <shell> <home> [VAR=value ...] -> "GOENV_ROOT|effective version"
@@ -101,16 +112,30 @@ for sh in bash zsh; do
         . '${GOENV_SH}'; printf '%s' \"\${GOMODCACHE:-}\"" 2>/dev/null)
     assert_eq "${out}" "/elsewhere" "${sh}: a GOMODCACHE already set is left alone"
 
-    # 8. The shell does not wait for the shim rehash, and nothing is dropped:
-    #    init is asked for --no-rehash, GOROOT/GOPATH are still set before the
-    #    profile returns (rehash --only-manage-paths), and the shims are still
-    #    rewritten, in the background.
+    # 8. Nothing is dropped by --no-rehash: init is asked for it, and GOROOT
+    #    is still exported before the profile returns (through the shell
+    #    function, in this shell, not a child).
     H=$(make_home "${sh}-rehash" 1.27.4 1.27.4)
-    out=$(env -i HOME="${H}" PATH=/usr/bin:/bin TERM_PROGRAM=vscode "${sh}" -c "
-        . '${GOENV_SH}'; cat \"\${GOENV_ROOT}/init.args\"; grep -c -- '--only-manage-paths' \"\${GOENV_ROOT}/rehash.calls\"" 2>/dev/null | tr '\n' ' ')
-    assert_eq "${out}" "- --no-rehash ${sh} 1 " "${sh}: init runs with --no-rehash and the paths are managed before the profile returns"
-    _n=0; until grep -qx 'rehash ' "${H}/.goenv/rehash.calls" 2>/dev/null || [ "${_n}" -ge 50 ]; do sleep 0.1; _n=$((_n + 1)); done
-    assert_eq "$(grep -cx 'rehash ' "${H}/.goenv/rehash.calls")" "1" "${sh}: the shims are still rehashed, once, in the background"
+    current_shims "${H}"
+    out=$(env -i HOME="${H}" PATH=/usr/bin:/bin TERM_PROGRAM=vscode STUB_REHASH_SLEEP=1 "${sh}" -c "
+        . '${GOENV_SH}'; cat \"\${GOENV_ROOT}/init.args\"; echo \"\${GOROOT:-unset}\"; grep -cx 'rehash ' \"\${GOENV_ROOT}/rehash.calls\"" 2>/dev/null | tr '\n' ' ')
+    assert_eq "${out}" "- --no-rehash ${sh} ${H}/.goenv/versions/managed 0 " "${sh}: init runs with --no-rehash, GOROOT is set, and the profile did not wait for the shim rewrite"
+    _n=0; until grep -qx 'rehash ' "${H}/.goenv/rehash.calls" 2>/dev/null || [ "${_n}" -ge 80 ]; do sleep 0.1; _n=$((_n + 1)); done
+    assert_eq "$(grep -cx 'rehash ' "${H}/.goenv/rehash.calls" 2>/dev/null)" "1" "${sh}: ... and the shims are still rehashed, once, in the background"
+
+    # 9. Shims that are not current (none yet; older than goenv's rehash
+    #    script, i.e. goenv was upgraded; written for another root): rehash
+    #    deletes them all before writing them back, so the profile waits.
+    for case in none old other-root; do
+        H=$(make_home "${sh}-stale-${case}" 1.27.4 1.27.4)
+        case "${case}" in
+            old) current_shims "${H}"; touch -t 202001010000 "${H}/.goenv/shims/go" ;;
+            other-root) current_shims "${H}"; echo 'export GOENV_ROOT="/somewhere/else"' > "${H}/.goenv/shims/go"; touch "${H}/.goenv/shims/go" ;;
+        esac
+        out=$(env -i HOME="${H}" PATH=/usr/bin:/bin TERM_PROGRAM=vscode STUB_REHASH_SLEEP=1 "${sh}" -c "
+            . '${GOENV_SH}'; grep -cx 'rehash ' \"\${GOENV_ROOT}/rehash.calls\"" 2>/dev/null)
+        assert_eq "${out}" "1" "${sh}: shims not current (${case}) -> the profile waits for the rehash"
+    done
 done
 
 # 5. A login shell (.profile, no .goenv.sh) finds go in $HOME/.goenv/shims,
@@ -127,6 +152,14 @@ for sh in bash sh; do
     done
     out=$(env -i HOME="${H}" PATH=/usr/bin:/bin "${sh}" -c ". '${PROFILE}' >/dev/null 2>&1; go" 2>/dev/null)
     assert_eq "${out}" ".goenv" "${sh}: a login shell runs go from \$HOME/.goenv/shims, not the retired \$HOME/go/shims"
+done
+
+# 10. pyenv keeps its shim rehash (in the background) wherever init is asked
+#     for --no-rehash, and rbenv's init still rehashes itself.
+for rc in .zshrc .bashrc; do
+    assert_eq "$(grep -c 'pyenv init - --no-rehash' "${SELF_DIR}/${rc}")" "$(grep -c 'command pyenv rehash' "${SELF_DIR}/${rc}")" "${rc}: every pyenv init --no-rehash has its rehash"
+    assert_eq "$(grep -c 'pyenv init - --no-rehash' "${SELF_DIR}/${rc}")" "1" "${rc}: pyenv init runs with --no-rehash"
+    assert_eq "$(grep -c 'rbenv init.*--no-rehash' "${SELF_DIR}/${rc}")" "0" "${rc}: rbenv init still rehashes (its rehash can delete every shim first)"
 done
 
 _test_report
