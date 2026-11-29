@@ -268,8 +268,8 @@ func (e Exec) Run(host string, argv ...string) (string, error) {
 }
 
 func (e Exec) RunInteractive(host string, argv ...string) error {
-	c := e.cmd(context.Background(), host, e.interactiveArgs(host), argv)
-	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	c, done := e.interactiveCmd(context.Background(), host, argv)
+	defer done()
 	return c.Run()
 }
 
@@ -282,8 +282,8 @@ func (e Exec) RunInteractive(host string, argv ...string) error {
 // actually stop the child holding the terminal (and, transitively, the
 // clone a later restore step needs).
 func (e Exec) RunInteractiveCtx(ctx context.Context, host string, argv ...string) error {
-	c := e.cmd(ctx, host, e.interactiveArgs(host), argv)
-	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	c, done := e.interactiveCmd(ctx, host, argv)
+	defer done()
 	c.WaitDelay = waitDelay
 	return c.Run()
 }

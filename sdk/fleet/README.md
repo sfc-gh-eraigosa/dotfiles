@@ -434,17 +434,23 @@ over `ssh -t` — byte for byte on the wire.
 
 **The machine you are sitting at is updated in place, not over ssh.** When a
 host turns out to be the machine `fleet` is running on, `update`, `status` and
-the dashboard run its commands in a local shell: your own shell, started in
-your home directory, with the same script text ssh would have carried. A
-machine that reaches itself over ssh gets a session with no desktop behind it,
-and on macOS that session cannot read the login keychain, so a private HTTPS
-remote failed its `sync` step with `could not read Username for
-'https://github.com'` while every other host passed. A host counts as this
-machine only when `ssh -G <alias>` says the connection would land here as you:
-the address is one of this machine's (or loopback, or the name is its
-hostname), the user is you, the port is 22, and there is no `ProxyJump` or
-`ProxyCommand`. Anything else stays on ssh. The capture header of such a run
-carries `via=local`. `FLEET_NO_LOCAL=1` sends every host over ssh again.
+the dashboard's probes and updates run its commands in a local shell: your own
+shell, started in your home directory, with the same script text ssh would
+have carried. A machine that reaches itself over ssh gets a session with no
+desktop behind it, and on macOS that session cannot read the login keychain,
+so a private HTTPS remote failed its `sync` step with `could not read Username
+for 'https://github.com'` while every other host passed.
+
+A host counts as this machine only when `ssh -G <alias>` says the connection
+would land here as you: the address ssh would dial is loopback, one of this
+machine's, or its hostname; the user is you; the port is 22; and there is no
+`ProxyJump` or `ProxyCommand`. Anything else stays on ssh, and so does
+everything under WSL. A batch step still has no terminal, an interactive step
+still owns it (Ctrl-C stops the step, not `fleet`), and a timeout kills the
+whole step. The capture header of such a run carries `via=local`.
+`FLEET_NO_LOCAL=1` sends every host over ssh again. The dashboard's `s` shell
+and provider handoffs still open an ssh session to the row, this machine
+included.
 
 ```sh
 fleet update web-01                          # built-in plan, or your fleet.yaml if present
@@ -1261,7 +1267,7 @@ against real machines:
   original branch by default; interactive steps never auto-retry.
 - Failures are named per host and reflected in the exit code.
 - A host is run in place only when ssh itself would land back on this machine as this
-  user (address or name, user, port 22, no proxy); any doubt keeps it on ssh.
+  user (the address it would dial, user, port 22, no proxy); any doubt keeps it on ssh.
 - Wake never mutates a target: ICMP, `$SSH_CONNECTION`, and the probe, nothing else.
 - Only a direct re-probe can report a host woken — a working relay is not enough.
 - A changed host key is never accepted silently: `fleet trust` needs the alias typed

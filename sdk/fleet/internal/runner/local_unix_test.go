@@ -1,11 +1,17 @@
+//go:build unix
+
 package runner
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // spySSH counts ssh invocations and swaps each for a harmless `true`, so a
@@ -144,14 +150,76 @@ func TestLocalCommandKeepsTheSSHContract(t *testing.T) {
 		t.Fatalf("got %q, want the home directory then %q (words joined, then split by the shell)", out, "a b")
 	}
 
-	c := newLocalCmd(context.Background(), []string{"true"})
-	if c.Env != nil {
-		t.Fatal("the local lane must inherit fleet's own environment untouched")
-	}
 	t.Setenv("SHELL", "")
 	if got := filepath.Base(newLocalCmd(context.Background(), nil).Path); got != "sh" {
 		t.Fatalf("with no $SHELL the fallback is /bin/sh, got %q", got)
 	}
+}
+
+// git points a hook or a `rebase -x` child at its repository through the
+// environment. A fleet started from one must not carry that into a step's
+// `cd <repo> && git …`, or the local host alone runs it against the wrong
+// repository. Everything else — PATH above all — is the point of the lane.
+func TestLocalCommandDropsGitRepositoryPointersOnly(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv(noLocalEnv, "")
+	t.Setenv("GIT_DIR", "/elsewhere/.git")
+	t.Setenv("GIT_WORK_TREE", "/elsewhere")
+	t.Setenv("GIT_INDEX_FILE", "/elsewhere/index")
+	t.Setenv("FLEET_TEST_KEPT", "yes")
+	out, err := (Exec{Local: onlyMe}).Run("me", `echo "[${GIT_DIR}${GIT_WORK_TREE}${GIT_INDEX_FILE}]" "$FLEET_TEST_KEPT" "${PATH:+path}"`)
+	if err != nil || out != "[] yes path" {
+		t.Fatalf("got %q, %v; want the git pointers gone and the rest kept", out, err)
+	}
+}
+
+// A batch ssh command has no terminal, so a step that needs one fails at
+// once. The local lane has to give the same answer: with fleet's terminal
+// still attached, a credential prompt would appear on a screen the TUI holds
+// in raw mode and the step would hang until its timeout.
+func TestLocalBatchCommandHasNoTerminal(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv(noLocalEnv, "")
+	out, err := (Exec{Local: onlyMe}).Run("me", "if (: </dev/tty) 2>/dev/null; then echo tty; else echo none; fi")
+	if err != nil || out != "none" {
+		t.Fatalf("got %q, %v; a local batch command must not be able to open /dev/tty", out, err)
+	}
+}
+
+// A deadline has to stop the STEP, not just the `$SHELL -c` wrapper around
+// it: a survivor keeps writing to a clone the executor is about to restore,
+// and a retry would start a second copy beside it.
+func TestADeadlineKillsEverythingTheLocalStepStarted(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv(noLocalEnv, "")
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The grandchild is a separate process the wrapper waits on.
+	lines, done := (Exec{Local: onlyMe}).RunStreamCtx(ctx, "me", "",
+		"sh -c 'echo $$ > "+Quote(pidFile)+"; echo started; exec sleep 60' ; echo unreachable")
+	for l := range lines {
+		if l == "started" {
+			cancel()
+		}
+	}
+	<-done //nolint:errcheck // the kill is the expected outcome
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 50; i++ {
+		if syscall.Kill(pid, 0) != nil {
+			return // gone
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+	t.Fatalf("the step's child (pid %d) outlived the deadline", pid)
 }
 
 // FLEET_NO_LOCAL is the way back to ssh without a rebuild, and the zero Exec

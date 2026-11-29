@@ -43,8 +43,8 @@ facts. `opt/scripts/system/install-stamp.sh` now records the second one; this to
 | `cmd/tui_cmds.go` | tea.Cmd producers: poll, precheck, background update, handoffs |
 | `cmd/plan_badge.go` | the header's `📦 <repo>:<entry> (<sha>)` badge — `updplan.Plan.Entry()` (baseline repo's last run step, `+N` other runs) and `resolveEntrySHA`, the commit `u` would deliver (`origin/<branch>`, `--update-ref` included) |
 | `cmd/local.go` | "which of these rows is the machine I am typing on" — `detectLocal` (the one impure edge) + the pure `isLocalHost` match, and the `⌂` glyph / colour the header badge and the row share |
-| `cmd/local_exec.go` | "would ssh to this alias land back here, as me" — `selfAwareRunner` (what `update`, `tui` and `status` use), `runsHere` (the pure decision over `ssh -G` output: user, port 22, no proxy, then `isLocalHost`), `newLocalMatcher` (one `ssh -G` per alias), `transportOf` (the capture header's `via=local`) |
-| `internal/runner/local.go` | the local lane: `Exec.Local`, `Exec.cmd` (the one fork between ssh and a local shell), `newLocalCmd` (`$SHELL -c "<argv joined>"` in `$HOME`), `FLEET_NO_LOCAL` |
+| `cmd/local_exec.go` | "would ssh to this alias land back here, as me" — `selfAwareRunner` (what `update`, `tui` and `status` use; plain ssh under WSL), `runsHere` + `dialsThisMachine` (the pure decision over `ssh -G` output), `newLocalMatcher` (verdicts cached for `localVerdictTTL`), `sshOnly` (the wake ladder's runner), `transportOf` (the capture header's `via=local`) |
+| `internal/runner/local.go` | the local lane: `Exec.Local`, `Exec.cmd` / `Exec.interactiveCmd` (the forks between ssh and a local shell), `newLocalCmd` (`$SHELL -c "<argv joined>"` in `$HOME`, `localEnv`), `FLEET_NO_LOCAL`; `local_unix.go` holds the job control: `detach` (own session, no terminal), `foreground` (own foreground group, terminal handed back), `killGroup` |
 | `internal/sshconf` | parse **and edit** `~/.ssh/config` (the only inventory) |
 | `internal/stamp` | parse the install stamp |
 | `internal/drift` | classify drift + format age (`now` injected — never `time.Now()`) |
@@ -425,26 +425,46 @@ I/O are all injected), so the decision surface is unit-tested without opening a 
   in ITS OWN environment, so nothing on the remote needs to change. Everything else
   (`SSH_AUTH_SOCK`, `PATH`, `HOME`, …) passes through untouched. Pinned by
   `TestFilteredEnvDropsLocaleKeepsEverythingElse`, `TestEverySSHSiteUsesFilteredEnv`.
-- **fleet never sshes to the machine it is running on (update, tui, status).** A host
-  that is this machine runs its commands in a local shell through `runner.Exec.cmd`, the
-  one fork between the two transports. The reason is the session, not the round trip: sshd
-  on macOS hands out a session that cannot read the login keychain (`security: User
-  interaction is not allowed`), so git's `osxkeychain` helper has no answer, the fetch
-  falls back to a prompt with no terminal, and `sync` fails with `could not read Username
-  for 'https://github.com'` — on the operator's own machine only, and only for a private
-  repo. The local lane keeps ssh's contract exactly (argv joined by spaces, the user's
-  `$SHELL -c`, cwd `$HOME`), so every script builder is unchanged. **The decision is
-  stricter than the dashboard's highlight**: `isLocalHost` costs a colour when wrong;
-  `runsHere` runs a script, so it reads `ssh -G` and refuses a different `user`, any port
-  but 22 (a container or VM published on this machine), and any `ProxyJump` /
-  `ProxyCommand`. `Exec.Local` is nil on the zero `Exec`, so every other command (keys,
-  config, enroll, trust, wake's relay, bridges) still goes over ssh. `FLEET_NO_LOCAL=1`
-  is the way back, and the A/B for a suspected regression. Pinned by
-  `TestALocalHostRunsInPlaceOnEveryDirectLane`, `TestARemoteHostStillGoesOverSSH`,
-  `TestRelayAndBridgeNeverRunLocally`, `TestLocalCommandKeepsTheSSHContract`,
+- **The update, probe and status lanes run in place on the machine fleet is running on.**
+  A host that is this machine gets its commands in a local shell through `runner.Exec.cmd`
+  (batch) and `Exec.interactiveCmd` (terminal-owning), the two forks between the
+  transports. The reason is the session, not the round trip: sshd on macOS hands out a
+  session that cannot read the login keychain (`security: User interaction is not
+  allowed`), so a git credential helper that keeps its token there has no answer, the
+  fetch falls back to a prompt with no terminal, and `sync` fails with `could not read
+  Username for 'https://github.com'` — on the operator's own machine only, and only for a
+  private repo. The local lane keeps ssh's contract (argv joined by spaces, the user's
+  `$SHELL -c`, cwd `$HOME`), so every script builder is unchanged, and it keeps ssh's
+  terminal rules too: a **batch** command runs in its own session (`Setsid`), so it cannot
+  open `/dev/tty` and a step that would prompt fails at once instead of prompting on the
+  dashboard's raw terminal; an **interactive** command gets its own foreground process
+  group, so Ctrl-C reaches the step and not fleet, and fleet takes the terminal back
+  afterwards. Either way a deadline kills the whole process group, not just the wrapper
+  shell. The environment is fleet's own minus git's repository pointers (`GIT_DIR`,
+  `GIT_WORK_TREE`, `GIT_INDEX_FILE`, …). **The decision is stricter than the dashboard's
+  highlight**: `isLocalHost` costs a colour when wrong and says yes on the alias alone;
+  `runsHere` runs a script, so it accepts only what `ssh -G` resolves — the address ssh
+  would dial is loopback, one of ours, or our full hostname; same `user`; port 22 (any
+  other is a container or VM published here); no `ProxyJump` / `ProxyCommand` — and
+  nothing is local under WSL, where the Windows host can share this kernel's addresses. A
+  verdict is trusted for `localVerdictTTL` (30 s) and then asked again with the machine's
+  addresses re-read, because the dashboard outlives config edits and network changes.
+  **Not covered, still ssh to self:** the dashboard's `s` shell and provider handoffs
+  (they build their own `ssh -t` argv), the wake ladder (`newWaker` strips the local lane
+  with `sshOnly`: its peer rung needs a real `$SSH_CONNECTION`), bridges, and every command
+  built on the zero `Exec` (keys, config, enroll, trust). `FLEET_NO_LOCAL=1` is the way
+  back, and the A/B for a suspected regression. Residual: with `$SHELL` unset (cron,
+  launchd) the local shell is `/bin/sh`, where sshd would have used the passwd shell.
+  Pinned by `TestALocalHostRunsInPlaceOnEveryDirectLane`,
+  `TestARemoteHostStillGoesOverSSH`, `TestRelayAndBridgeNeverRunLocally`,
+  `TestLocalCommandKeepsTheSSHContract`, `TestLocalCommandDropsGitRepositoryPointersOnly`,
+  `TestLocalBatchCommandHasNoTerminal`, `TestADeadlineKillsEverythingTheLocalStepStarted`,
   `TestLocalIsOptInAndCanBeSwitchedOff`,
   `TestRunsHereOnlyWhenSSHWouldLandBackOnThisMachineAsThisUser`,
-  `TestLocalMatcherResolvesEachAliasOnce`, `TestHeaderNamesTheLocalTransport`.
+  `TestAnAliasNamingThisMachineIsNotEnoughToRunHere`,
+  `TestLocalMatcherCachesBrieflyThenAsksAgain`, `TestSSHOnlySwitchesTheLocalLaneOff`,
+  `TestHeaderNamesTheLocalTransport`. The interactive hand-over (foreground group, terminal
+  taken back) is verified by hand under a pty, not by a test.
 - **A missing `~/.ssh/config` is an EMPTY fleet, not a failure.** Every command reads the
   inventory through `readConfig`; four of them once used `os.ReadFile` directly and treated
   "missing" as fatal, which made `fleet` refuse to start on precisely the fresh machine that
