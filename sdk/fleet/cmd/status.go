@@ -536,7 +536,7 @@ var statusCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		r := runner.Exec{}
+		r := selfAwareRunner()
 		rows := collectWake(hosts, r, base, time.Now(), newWaker(r, p))
 		if flagJSON {
 			fmt.Fprintln(cmd.OutOrStdout(), renderJSON(rows))

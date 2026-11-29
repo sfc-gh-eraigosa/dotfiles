@@ -601,8 +601,9 @@ func beginStream(alias string, plan updplan.Plan, a answers, p bgPolicy, r runne
 				Stdin:    stdin,
 				Preamble: preamble,
 			}},
-			Out:   captureOutput{dir: dir},
-			Reset: reset,
+			Out:       captureOutput{dir: dir},
+			Reset:     reset,
+			Transport: transportOf(r),
 		}
 
 		ctx, cancel := context.WithCancel(context.Background())

@@ -82,6 +82,8 @@ func newWaker(r runner.Runner, p reach.Policy) waker {
 	if !p.Enabled {
 		return nil
 	}
+	// Every rung of the ladder is about reaching a host across the network.
+	r = sshOnly(r)
 	pr := prober(r)
 	return func(target sshconf.Host, peers []reach.Peer) reach.Result {
 		name := target.HostName
