@@ -98,7 +98,7 @@ check "flag false: says so" grep -q "jtop is off on this host" "${TMP}/out"
 
 # --- a disable that fails is reported, not claimed as done ---------------------
 run jetson.sh GFF_JETSON_JTOP_ENABLED=false STUB_DISABLE_FAIL=1
-assert_eq "$?" "0" "disable fails: the script still exits 0"
+assert_eq "$?" "1" "disable fails: the script exits non-zero so the run is not reported green"
 check "disable fails: warns" grep -q "could not disable jtop" "${TMP}/out"
 check "disable fails: does not claim jtop is off" sh -c "! grep -q 'jtop is off on this host' '${TMP}/out'"
 check "disable fails: says it may still run" grep -q "jtop may still be running" "${TMP}/out"
@@ -107,6 +107,29 @@ check "disable fails: still does not pip-install" lacks "pip3"
 # --- the legacy jetson_stats unit name ----------------------------------------
 run jetson.sh GFF_JETSON_JTOP_ENABLED=false STUB_UNITS="jetson_stats.service enabled enabled"
 check "legacy unit: jetson_stats is disabled and stopped" has "systemctl disable --now jetson_stats"
+
+# --- only the unit itself, not another unit that contains the name -----------
+run jetson.sh GFF_JETSON_JTOP_ENABLED=false STUB_UNITS="xjtop.service enabled enabled"
+check "lookalike unit: nothing is disabled" lacks "disable"
+
+# --- a standalone run through a symlink (the ~/opt link on a real host) -------
+# gff is strict here: it answers only when --source is a real checkout.
+cat >"${TMP}/gff-strict" <<'EOF'
+#!/bin/sh
+[ "$1" = --source ] && [ -f "$2/.github/gff/features.yaml" ] && [ "$3" = get ] &&
+    [ "$4" = jetson.jtop.enabled ] && echo "${STUB_GFF_ANSWER:-}"
+exit 0
+EOF
+chmod +x "${TMP}/gff-strict"
+mkdir -p "${TMP}/home"
+ln -s "${REPO_ROOT}/opt" "${TMP}/home/opt"
+: >"${LOG}"
+env -u GFF_JETSON_JTOP_ENABLED PATH="${BIN}:${PATH}" HOME="${TMP}/home" \
+    SETUP_JTOP_HARDWARE_LIB="${TMP}/jetson.sh" JTOP_GFF="${TMP}/gff-strict" STUB_GFF_ANSWER=false \
+    bash "${TMP}/home/opt/scripts/system/setup_jtop.sh" >"${TMP}/out" 2>&1
+assert_eq "$?" "0" "via the ~/opt symlink: exits 0"
+check "via the ~/opt symlink: gff found the checkout, so jtop is disabled" has "systemctl disable --now jtop"
+check "via the ~/opt symlink: nothing is pip-installed" lacks "pip3"
 
 # --- flag true: today's behaviour --------------------------------------------
 run jetson.sh GFF_JETSON_JTOP_ENABLED=true

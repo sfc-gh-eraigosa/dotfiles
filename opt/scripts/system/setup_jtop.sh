@@ -3,7 +3,9 @@
 
 set -e
 
-BASE_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
+# -P: resolve symlinks first, so a run through the ~/opt link finds the checkout
+# (a logical cd would put BASE_DIR at $HOME, and gff --source would not find it).
+BASE_DIR="$(cd -P "$(dirname "$0")/../../.." && pwd -P)"
 HARDWARE_LIB="${SETUP_JTOP_HARDWARE_LIB:-${BASE_DIR}/opt/lib/hardware.sh}"
 
 # Source hardware detection
@@ -34,7 +36,7 @@ fi
 if [ "${jtop_flag}" = "false" ]; then
     jtop_failed=0
     for service in "jtop" "jetson_stats"; do
-        if systemctl list-unit-files | grep -q "${service}.service"; then
+        if systemctl list-unit-files | grep -q "^${service}\.service"; then
             echo "gff jetson.jtop.enabled=false: stopping and disabling ${service}."
             sudo systemctl disable --now "${service}" || {
                 echo "WARNING: could not disable ${service}; it may still run."
@@ -46,6 +48,7 @@ if [ "${jtop_flag}" = "false" ]; then
         echo "jtop is off on this host (gff jetson.jtop.enabled=false); skipping jetson-stats setup."
     else
         echo "jtop may still be running (gff jetson.jtop.enabled=false, but a disable failed); skipping jetson-stats setup."
+        exit 1
     fi
     exit 0
 fi
@@ -87,7 +90,7 @@ fi
 # Note: In version 4.x, the service is often named 'jtop.service'
 # In older versions it was 'jetson_stats.service'
 for service in "jtop" "jetson_stats"; do
-    if systemctl list-unit-files | grep -q "${service}.service"; then
+    if systemctl list-unit-files | grep -q "^${service}\.service"; then
         echo "Ensuring ${service} service is active..."
         sudo systemctl enable "${service}"
         sudo systemctl restart "${service}"
