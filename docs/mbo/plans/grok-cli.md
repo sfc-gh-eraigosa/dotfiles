@@ -3,7 +3,7 @@
 - **Slug:** grok-cli
 - **Date:** 2026-11-29
 - **Status:** Draft
-- **Relates to:** spec `../specs/grok-cli.md` · issue #488 · PR (pending)
+- **Relates to:** spec `../specs/grok-cli.md` · issue #488 · PR #489
 
 ## 1. Summary & verdict
 
@@ -69,10 +69,10 @@ the shim passing `--engine grok` (precedent: agy's "antigravity" engine in `stat
 Each task: write the failing test → run RED → implement → run GREEN → verify → commit → ledger.
 Evidence (`tee`, dated, append-only) goes to `plans/grok-cli/evidence/<task>/`.
 
-1. **Spike (real host).** Install `grok` on this Pi; capture spec §7 items 1–7 as fixtures; record
-   Jetson/Spark/macOS/WSL notes as they become reachable (item 8). *Done-when:* every §7 item has an
-   evidence file or an explicit "silent — decision: X" line; plan amended where reality differs.
-2. **gff flags.** Add the five flags + `install_test.sh` skip-message cases. *Done-when:* `make gff-validate` and `install_test.sh` green.
+1. **Spike (real host).** Install `grok` on this Pi; capture spec §7 items 1–7 as fixtures. Item 8 (Jetson glibc) needs a Jetson and is
+   deferred to Task 13's live matrix. *Done-when:* items 1–7 each have an evidence file or an explicit
+   "silent — decision: X" line; item 8 is listed as deferred; plan amended where reality differs.
+2. **gff flags.** Add the five flags + `install_test.sh` skip-message cases. *Done-when:* `gff lint` and `install_test.sh` green.
 3. **Installer** `grok_install.sh` (+ stub tests per platform/arch, truncated-binary repair, flag off). *Done-when:* `_test.sh` green incl. `uname -m` aarch64/x86_64/arm64 and no-curl cases; `make lint-portability`.
 4. **Hook adapter** (+ wiring template): shared deny/allow corpus through the adapter; once-only test with Claude compat off. *Done-when:* corpus parity with `antigravity_adapter_test.sh`.
 5. **Config provisioner** `install_grok_skills.sh`: seed, forced merge, `.bak`, idempotence, hooks copy, flag gates. *Done-when:* run-twice `diff` empty; host `auth`/model preserved.
@@ -83,7 +83,7 @@ Evidence (`tee`, dated, append-only) goes to `plans/grok-cli/evidence/<task>/`.
 10. **Windows**: `install-grok.ps1`, `apps.json` hook, `install.ai.grok-windows`. *Done-when:* script test + live Windows evidence (operator-run; UAC prompts are the existing consolidated-elevation flow — never run `install.sh` backgrounded).
 11. **Wire `install.sh`**, sanity check, Dockerfile (if allowed), profiles. *Done-when:* `install_test.sh` + `sanity_check.sh` green.
 12. **Docs + allowlist**: `ai/grok/AGENTS.md` (+ symlink), root/`ai` links, `docs/ai-plugins.md`, `.gitignore` `!`-rules (verify with `git status`/`git check-ignore`). *Done-when:* new files all visible to `git status`.
-13. **Live matrix + closeout:** Pi, Jetson, Spark, macOS, WSL, Windows evidence rows; `make security`, `make skill-evals`, `make lint-shell`. *Done-when:* TRACKING §3 stop condition fully ticked.
+13. **Live matrix + closeout:** Pi, Jetson, Spark, macOS, WSL, Windows evidence rows; `make security`, `make skill-evals`, `make lint-shell`, `gff lint`. *Done-when:* TRACKING §3 stop condition fully ticked.
 
 ## 5. Verification mapping
 
@@ -91,6 +91,7 @@ Evidence (`tee`, dated, append-only) goes to `plans/grok-cli/evidence/<task>/`.
 | :-- | :-- |
 | F1 per-platform, no-network when off | `grok_install_test.sh::{pi,jetson,spark,macos,wsl,flag_off,no_curl}` |
 | F1 repair | `grok_install_test.sh::truncated_binary` |
+| F2 canonical binary / doctor | `grok_install_test.sh::{duplicates,empty_binary}`; `ai/grok/aliases_test.sh::doctor` |
 | F3 idempotence / host fields | `install_grok_skills_test.sh::{idempotent,preserves_host,bak_once}` |
 | F4 deny/allow, once-only | `grok_adapter_test.sh::{corpus_deny,corpus_allow,no_jq_asks,single_invocation}` |
 | F5 | `sync-skills` test + `grok inspect` evidence |
@@ -99,6 +100,7 @@ Evidence (`tee`, dated, append-only) goes to `plans/grok-cli/evidence/<task>/`.
 | F8 | `sdk/gsl/.../payload_grok_test.go`, `statusline_grok_test.go` |
 | F9 | `install_test.sh::grok_flags`, `gff validate` |
 | F10 | `install-grok.ps1` script test + Windows evidence |
+| F11 docs | every new file visible to `git status --short`; `make check-legacy-paths`; link check |
 
 ## 6. Integration & rollout
 
@@ -111,10 +113,11 @@ Jetson, macOS, WSL, Windows.
 | Leaf | Owns (paths) | Consumes | `done-when` gate | Blocking? |
 | :-- | :-- | :-- | :-- | :-- |
 | spike | `plans/grok-cli/evidence/spike/**` | — | every §7 item recorded | yes (base) |
-| flags | `.github/gff/features.yaml`, `install_test.sh` flag cases | spike | gff-validate | yes (base) |
+| flags | `.github/gff/features.yaml`, `install_test.sh` flag cases | spike | gff lint | yes (base) |
 | install | `grok_install.sh` + test | flags | `_test.sh` green | no |
 | guards | `grok_adapter.sh`, hooks template + tests | spike | corpus parity | no |
 | config | `install_grok_skills.sh`, `ai/grok/config*` | spike, guards | idempotence | no |
+| skills | `opt/scripts/system/sync-skills.sh` | spike, flags | existing sync-skills tests + `~/.grok/skills` link test | no |
 | plugins | `plugins.yaml`, `sync-plugins.sh` | spike, flags | extended test | no |
 | gsl | `sdk/gsl/**` grok payload, shim | spike, flags | `go test -race` ≥60% | no |
 | windows | `opt/Desktop/Apps/scripts/**` | flags | script test + evidence | no |

@@ -3,7 +3,7 @@
 - **Slug:** grok-cli
 - **Date:** 2026-11-29
 - **Status:** Draft (awaiting operator approval)
-- **Relates to:** issue #488 / PR (pending) / plan `../plans/grok-cli.md`
+- **Relates to:** issue #488 / PR #489 / plan `../plans/grok-cli.md`
 
 ## 1. Goal
 
@@ -95,7 +95,7 @@ every run, same policy as `apply-forced-settings.sh`.
 | F5/F6 | skill/plugin appears in `grok inspect` | un-flagged plugin installed | `ai.plugin.x` false → disabled, not removed | dry-run + stub tests mirroring `sync-plugins_test.sh` |
 | F7 | `grok` inside tmux anchors the pane | `grok -p` gets yolo/remote noise | zsh and bash 3.2 | `aliases_test.sh` |
 | F8 | grok payload renders segments | claude/agy payload regress | empty / invalid stdin, missing fields | golden fixtures from a **real** captured payload |
-| F9 | each flag skip-message + restore | any flag default false | `gff` schema validate | `make gff-validate` + install_test cases |
+| F9 | each flag skip-message + restore | any flag default false | `gff` schema validate | `gff lint` + install_test cases |
 | F10 | PowerShell install runs | non-Windows | already installed | Pester-less script test + live Windows evidence |
 
 ## 6. Verification harness
@@ -138,6 +138,6 @@ or `XAI_API_KEY` for any live test (auth is never stored by the repo).
 ## 9. Rollback
 
 Every block is flag-gated (`gff set install.ai.grok false`). Nothing is uninstalled by a flag; the
-binary is removed with `grok plugin`-independent steps documented in `ai/grok/AGENTS.md`. Config
+binary's uninstall steps are spike item 1 (the docs name none) and will be recorded in `ai/grok/AGENTS.md`. Config
 changes are `.bak`-backed once; deployed copies under `~/.grok/` are overwritten on re-run, so
 revert = revert the repo commit and re-run `install.sh` from the main checkout.

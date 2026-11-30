@@ -5,7 +5,7 @@
 ## 0. Worker registry
 | Worker | Branch | Purpose | PR |
 | :-- | :-- | :-- | :-- |
-| `grok-cli/<user>/design` | `feature/grok-cli/<user>/design` | mbo artifacts | pending |
+| `grok-cli/<user>/design` | `feature/grok-cli/<user>/design` | mbo artifacts | #489 |
 
 ## 1. Task ledger
 | # | Task | Status | Commit | Evidence |
@@ -28,20 +28,22 @@
 | Feature | Proof | Status |
 | :-- | :-- | :-- |
 | F1 install / repair | `grok_install_test.sh` + live matrix | todo |
+| F2 canonical binary / doctor | `grok_install_test.sh` doctor cases | todo |
 | F3 config | `install_grok_skills_test.sh` | todo |
 | F4 guards (once-only) | `grok_adapter_test.sh` | todo |
 | F5 skills | `grok inspect` evidence | todo |
 | F6 plugins/MCP | `sync-plugins_test.sh` | todo |
 | F7 aliases | `aliases_test.sh` | todo |
 | F8 gsl | Go tests + golden | todo |
-| F9 flags | `install_test.sh`, gff-validate | todo |
+| F9 flags | `install_test.sh`, gff lint | todo |
 | F10 Windows | script test + Windows evidence | todo |
+| F11 docs | `git status` visibility + link check | todo |
 
 ## 3. Validation done-when — the stop condition
 - [ ] Spike facts recorded; plan amended where reality differed
 - [ ] All §1 rows `done` with SHA + output
 - [ ] Live evidence: Pi · Jetson · Spark · macOS · WSL · native Windows
-- [ ] `make lint-shell lint-portability security skill-evals gff-validate` green
+- [ ] `make lint-shell lint-portability security skill-evals` + `gff lint` green
 - [ ] `sdk/gsl` ≥60%, `-race` clean
 - [ ] Every flag default on, skip + restore tested
 

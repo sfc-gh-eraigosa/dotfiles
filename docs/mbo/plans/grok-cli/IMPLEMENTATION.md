@@ -22,7 +22,7 @@ Per task in plan §4; a TRACKING row is `done` only with a commit SHA **and** ob
 
 ## 5. Hard rules
 - Shell: bash 3.2 + BSD coreutils clean; `make lint-shell` and `make lint-portability` before every push.
-- `$HOME` not an absolute home path; copy into `~/.grok`, never new symlinks (aliases excepted, as Claude).
+- `$HOME` not an absolute home path; copy into `~/.grok` and `~/.config/grok` — no new symlinks, aliases included (Claude's aliases symlink is legacy; root CLAUDE.md forbids new ones).
 - Every `gff_on` gets a `gff_skip_msg`; every new flag `boolDefault: true`.
 - Extend tests first when touching `ai/hooks/safety_guard.sh` (root CLAUDE.md Hook rules).
 - New files: `git status --short -- <path>`; if absent add a narrow `.gitignore` `!`-rule — never `git add -f`.
@@ -31,7 +31,7 @@ Per task in plan §4; a TRACKING row is `done` only with a commit SHA **and** ob
 - Evidence files must not contain the account name, home path or tokens (privacy guard).
 
 ## 6. Command cheat-sheet
-`make lint-shell lint-portability security skill-evals gff-validate` · `bash <unit>_test.sh` · `cd sdk/gsl && go test -race ./...` · `grok inspect` · `gss feature list --feature grok-cli --tree`.
+`make lint-shell lint-portability security skill-evals` + `gff lint` · `bash <unit>_test.sh` · `cd sdk/gsl && go test -race ./...` · `grok inspect` · `gss feature list --feature grok-cli --tree`.
 
 ## 7. Resuming, recovery, and corrections
 Resume at the first unchecked `TODO.md` box. Drift: `gss feature audit --feature grok-cli --json` then `--repair`. If the spike contradicts the plan, amend plan + spec in the same commit and log it in TRACKING §5.

@@ -16,7 +16,7 @@ First unchecked box = next action. Tick only after the evidence exists.
 - [ ] Amend spec/plan where reality differs; LEDGER; CHECKPOINT
 
 ### Task 2 — gff flags
-- [ ] RED: `install_test.sh` skip-message cases + `gff-validate` for the five flags
+- [ ] RED: `install_test.sh` skip-message cases + `gff lint` for the five flags
 - [ ] GREEN: add flags (`boolDefault: true`); VERIFY; COMMIT; LEDGER; CHECKPOINT
 
 ### Tasks 3–13
