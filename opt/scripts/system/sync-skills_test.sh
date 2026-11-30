@@ -74,4 +74,26 @@ assert_grep "sync-skills.sh uses \$HOME (not hardcoded /home/wenlock)" \
     'SKILLS_DESTS=\("\$\{HOME\}/\.gemini/config/skills"[[:space:]]+"\$\{HOME\}/\.claude/skills"' \
     "$SCRIPT"
 
+# === 7. Grok Build destination (gff install.ai.grok, default on) ===
+assert_file_exists "${TMP_HOME}/.grok/skills" \
+    "skills directory created under sandboxed HOME (.grok)"
+GROK_LINK=$(find "${TMP_HOME}/.grok/skills" -maxdepth 1 -type l | head -1)
+case "$(readlink "$GROK_LINK" 2>/dev/null)" in
+    "$REPO_ROOT"/*)
+        echo "PASS: a ~/.grok/skills entry is a symlink into the repo"; PASS=$((PASS + 1)) ;;
+    *)
+        echo "FAIL: no repo-pointing symlink in ${TMP_HOME}/.grok/skills"; FAIL=$((FAIL + 1)) ;;
+esac
+assert_eq "$(find "${TMP_HOME}/.grok/skills" -maxdepth 1 -type l | wc -l | tr -d ' ')" \
+    "$(find "${TMP_HOME}/.claude/skills" -maxdepth 1 -type l | wc -l | tr -d ' ')" \
+    "grok and claude receive the same set of skills"
+
+# Flag off: no ~/.grok/skills at all, and the other assistants are unaffected.
+TMP_HOME2="$(mktemp -d)"
+GFF_INSTALL_AI_GROK=false HOME="$TMP_HOME2" bash "$SCRIPT" >"$TMP_HOME2/run.log" 2>&1
+assert_eq "$([ -e "${TMP_HOME2}/.grok" ] && echo present || echo absent)" "absent" \
+    "install.ai.grok=false: ~/.grok/skills is not created"
+assert_file_exists "${TMP_HOME2}/.claude/skills" "install.ai.grok=false: .claude/skills still synced"
+rm -rf "$TMP_HOME2"
+
 _test_report
