@@ -1,0 +1,29 @@
+# evidence — 2026-11-30
+$ bash opt/scripts/system/apply-forced-toml_test.sh
+PASS: deny list is REPLACED by the forced one
+PASS: allow list is UNIONED (host + forced, deduped, sorted)
+PASS: ask list set
+PASS: compat.claude.hooks=false set
+PASS: host-owned ui.theme preserved
+PASS: ui.status_line merged into the existing [ui] table
+PASS: the installer's [cli] key preserved
+PASS: host comment preserved
+PASS: inline comment preserved
+PASS: second merge changes nothing
+PASS: merge creates a missing host file
+PASS: [_doc] is ignored
+PASS: the rest of the fragment applies
+PASS: unset removes compat.claude.hooks
+PASS: unset removes the status_line command
+PASS: unset leaves unrelated host keys
+PASS: unset keeps a host's own DIFFERENT value
+PASS: invalid host TOML -> non-zero
+PASS: invalid host file is untouched
+PASS: missing fragment -> non-zero
+PASS: unknown mode -> non-zero
+PASS=21 FAIL=0
+rc=
+$ make lint-shell
+rc=0
+$ make lint-portability
+rc=0
