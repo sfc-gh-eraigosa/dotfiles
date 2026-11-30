@@ -1,0 +1,14 @@
+# evidence — 2026-11-30
+$ bash ai/grok/aliases_test.sh
+PASS=21 FAIL=0
+rc=0
+$ bash ai/claude/aliases_test.sh
+PASS=40 FAIL=0
+rc=0
+$ bash ai/antigravity/aliases_test.sh
+PASS=30 FAIL=0
+rc=0
+$ make lint-shell
+rc=0
+$ make lint-portability
+rc=0

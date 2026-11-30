@@ -356,6 +356,8 @@ command -v openclaw >/dev/null && source <(openclaw completion --shell bash)
 
 # Claude Code CLI helpers: claude (wrapper) and claude-config (yolo/remote on/off)
 [ -f "${HOME}/.config/claude/aliases.sh" ] && . "${HOME}/.config/claude/aliases.sh"
+# Grok Build CLI helpers: grok (wrapper) and grok-config (yolo on/off, doctor)
+[ -f "${HOME}/.config/grok/aliases.sh" ] && . "${HOME}/.config/grok/aliases.sh"
 
 # Machine-local overrides — NOT committed to dotfiles. External tools
 # (e.g. clawdad's OpenClaw shell integration) append here instead of
