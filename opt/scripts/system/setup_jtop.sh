@@ -4,7 +4,7 @@
 set -e
 
 BASE_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
-HARDWARE_LIB="${BASE_DIR}/opt/lib/hardware.sh"
+HARDWARE_LIB="${SETUP_JTOP_HARDWARE_LIB:-${BASE_DIR}/opt/lib/hardware.sh}"
 
 # Source hardware detection
 if [ -f "$HARDWARE_LIB" ]; then
@@ -17,6 +17,36 @@ fi
 # Check if on Jetson
 if ! is_jetson; then
     echo "Not on NVIDIA Jetson hardware. Skipping jtop setup."
+    exit 0
+fi
+
+# gff jetson.jtop.enabled=false: this Jetson does not run jtop (about 60 MiB on a
+# tight 8 GB Orin). Stop and disable the service, leave jetson-stats installed,
+# and skip the pip install and the enable/restart below - without this every
+# `fleet update` would turn it back on. Only an explicit "false" counts
+# (fail-open like every flag): install.sh exports GFF_JETSON_JTOP_ENABLED, and a
+# standalone run asks gff itself.
+jtop_flag="${GFF_JETSON_JTOP_ENABLED:-}"
+if [ -z "${jtop_flag}" ]; then
+    jtop_gff="${JTOP_GFF:-$(command -v gff 2>/dev/null || echo "${HOME}/opt/bin/gff")}"
+    [ -x "${jtop_gff}" ] && jtop_flag="$("${jtop_gff}" --source "${BASE_DIR}" get jetson.jtop.enabled 2>/dev/null || true)"
+fi
+if [ "${jtop_flag}" = "false" ]; then
+    jtop_failed=0
+    for service in "jtop" "jetson_stats"; do
+        if systemctl list-unit-files | grep -q "${service}.service"; then
+            echo "gff jetson.jtop.enabled=false: stopping and disabling ${service}."
+            sudo systemctl disable --now "${service}" || {
+                echo "WARNING: could not disable ${service}; it may still run."
+                jtop_failed=1
+            }
+        fi
+    done
+    if [ "${jtop_failed}" -eq 0 ]; then
+        echo "jtop is off on this host (gff jetson.jtop.enabled=false); skipping jetson-stats setup."
+    else
+        echo "jtop may still be running (gff jetson.jtop.enabled=false, but a disable failed); skipping jetson-stats setup."
+    fi
     exit 0
 fi
 

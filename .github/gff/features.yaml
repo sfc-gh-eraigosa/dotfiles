@@ -606,3 +606,10 @@ sets:
       - path: herdr.server.enabled
         description: "Whether herdr's server may run on this host. On by default. gff set herdr.server.enabled false keeps it stopped without uninstalling herdr: the remote entry point (~/.local/bin/herdr) becomes a guard that refuses remote clients' attempts to start the server (they otherwise restart it on every reconnect). Run `install_herdr.sh server` to apply it at once and stop a running server. install.sh's herdr step (install.tools.herdr on) writes or removes the guard on each run but never stops a running server. Typing herdr on the host itself still works."
         boolDefault: true
+  # Jetson runtime flags — read by opt/scripts/system/setup_jtop.sh, which
+  # install.sh runs for install.system.jetson on every `fleet update`.
+  - area: jetson
+    features:
+      - path: jetson.jtop.enabled
+        description: "Whether the jtop service (jetson-stats) may run on this Jetson. On by default. gff set jetson.jtop.enabled false makes setup_jtop.sh stop and disable the jtop service instead of enabling it again on every install.sh run, freeing about 60 MiB on a tight 8 GB Orin; jetson-stats stays installed, so `jtop` needs `sudo systemctl enable --now jtop` to work again. Back on: gff set jetson.jtop.enabled true and the next install.sh (or setup_jtop.sh) re-enables it. Chromium and the other install.system.jetson steps are unaffected."
+        boolDefault: true
