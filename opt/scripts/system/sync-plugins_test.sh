@@ -402,6 +402,75 @@ mcp_run >/dev/null
 assert_eq "$(jq -c . "$SETTINGS")" '{"disableClaudeAiConnectors":true}' "a connectors switch the user set by hand is never removed"
 rm -rf "$MCP_ROOT" "$MCP_FAKE"
 
+# ---------------------------------------------------------------------------
+# Grok Build (grok:) — manifest, dry-run, signed-in / signed-out, flags
+# ---------------------------------------------------------------------------
+GOUT="$(bash "$SYNC" --dry-run 2>&1)"
+assert_contains "$GOUT" "DRY-RUN: grok plugin marketplace add anthropics/claude-plugins-official" "grok: adds the official marketplace"
+assert_contains "$GOUT" "DRY-RUN: grok plugin marketplace add forrestchang/andrej-karpathy-skills" "grok: adds the karpathy marketplace"
+assert_contains "$GOUT" "DRY-RUN: grok plugin install superpowers@claude-plugins-official --trust" "grok: installs superpowers with --trust (no trust prompt)"
+assert_eq "$(printf '%s' "$GOUT" | grep -c 'DRY-RUN: grok plugin install ')" "13" "grok: plans install for the 13 non-synced plugins"
+assert_not_contains "$GOUT" "grok plugin install pdf-viewer@synced" "grok: never installs account-synced (Claude-only) plugins"
+assert_not_contains "$GOUT" "grok plugin disable" "grok: disables nothing while every flag is on"
+GOFF="$(GFF_AI_GROK_PLUGINS=false bash "$SYNC" --dry-run 2>&1)"
+assert_not_contains "$GOFF" "DRY-RUN: grok" "grok: ai.grok.plugins=false plans nothing for grok"
+assert_contains "$GOFF" "SKIP (gff: ai.grok.plugins=false)" "grok: ai.grok.plugins=false says why"
+assert_contains "$GOFF" "DRY-RUN: claude plugin install superpowers@claude-plugins-official" "grok: …and leaves the claude section alone"
+GPLUG="$(GFF_AI_PLUGIN_GITHUB=false bash "$SYNC" --dry-run 2>&1)"
+assert_contains "$GPLUG" "DRY-RUN: grok plugin disable github@claude-plugins-official" "grok: ai.plugin.github=false disables it for grok too"
+assert_not_contains "$GPLUG" "grok plugin install github@" "grok: …and does not install or update it"
+
+GR="$(mktemp -d)"; GBIN="$GR/bin"; mkdir -p "$GBIN"
+cat > "$GBIN/grok" <<'STUB'
+#!/usr/bin/env bash
+echo "grok $*" >> "$GROK_STUB_LOG"
+if [ "${GROK_STUB_SIGNED_IN:-1}" != "1" ]; then
+    echo "Not signed in. To authenticate without a browser, run:" >&2
+    echo "  grok login --device-code" >&2
+    exit 1
+fi
+[ "$1 $2" = "plugin enable" ] && [ "${GROK_STUB_ALREADY:-0}" = "1" ] && { echo "plugin already enabled" >&2; exit 1; }
+exit 0
+STUB
+printf '#!/usr/bin/env bash\nexit 0\n' > "$GBIN/claude"; cp "$GBIN/claude" "$GBIN/agy"; chmod +x "$GBIN/grok" "$GBIN/claude" "$GBIN/agy"
+grok_run() { GROK_STUB_LOG="$GR/log" GROK_CONFIG_FILE="$GR/config.toml" SYNC_PLUGINS_STATE_DIR="$GR/state" \
+    CLAUDE_SETTINGS_FILE="$GR/claude-settings.json" CLAUDE_PLUGINS_DIR="$GR/plugins" PATH="$GBIN:$PATH" bash "$SYNC" 2>&1; }
+
+# signed out: no install/enable/update, a clear note, rc 0
+: > "$GR/log"
+SOUT="$(GROK_STUB_SIGNED_IN=0 grok_run)"
+assert_contains "$SOUT" "grok is not signed in" "grok signed out: says so and how to fix it"
+assert_not_contains "$(cat "$GR/log")" "plugin install" "grok signed out: installs nothing"
+
+# signed in: installs with --trust, enables, updates; an already-enabled plugin is quiet
+: > "$GR/log"
+IOUT="$(grok_run)"
+assert_contains "$(cat "$GR/log")" "grok plugin marketplace add anthropics/claude-plugins-official" "grok signed in: adds the marketplace"
+assert_contains "$(cat "$GR/log")" "grok plugin install superpowers@claude-plugins-official --trust" "grok signed in: installs with --trust"
+assert_contains "$(cat "$GR/log")" "grok plugin enable superpowers@claude-plugins-official" "grok signed in: enables"
+assert_contains "$(cat "$GR/log")" "grok plugin update superpowers@claude-plugins-official" "grok signed in: updates"
+assert_not_contains "$IOUT" "WARNING — grok" "grok signed in: no warnings on a clean run"
+: > "$GR/log"
+AOUT="$(GROK_STUB_ALREADY=1 grok_run)"
+assert_not_contains "$AOUT" "WARNING — grok plugin enable" "grok: an already-enabled plugin is not a warning"
+
+# MCP flags -> disabled_mcp_servers in config.toml (works signed out)
+printf '# host\ndisabled_mcp_servers = ["mine"]\n\n[ui]\ntheme = "dark"\n' > "$GR/config.toml"
+GROK_STUB_SIGNED_IN=0 GFF_AI_MCP_AWS_MCP=false GFF_AI_MCP_AWSIAC=false grok_run >/dev/null
+assert_eq "$(yq -p toml -o json '.disabled_mcp_servers' "$GR/config.toml" | jq -c .)" '["mine","awsiac","aws-mcp"]' "grok: ai.mcp.*=false adds the servers, keeping the host's own"
+assert_eq "$(yq -p toml -o json '.ui.theme' "$GR/config.toml")" '"dark"' "grok: other host config is kept"
+GROK_STUB_SIGNED_IN=0 GFF_AI_MCP_AWS_MCP=false GFF_AI_MCP_AWSIAC=false grok_run >/dev/null
+assert_eq "$(yq -p toml -o json '.disabled_mcp_servers | length' "$GR/config.toml")" "3" "grok: a re-run adds no duplicates"
+GROK_STUB_SIGNED_IN=0 grok_run >/dev/null
+assert_eq "$(yq -p toml -o json '.disabled_mcp_servers' "$GR/config.toml" | jq -c .)" '["mine"]' "grok: flags back on remove only what sync-plugins added"
+GROK_STUB_SIGNED_IN=0 GFF_AI_MCP_AWS_MCP=false GFF_AI_PLUGIN_AWS_CORE=false grok_run >/dev/null
+assert_eq "$(yq -p toml -o json '.disabled_mcp_servers' "$GR/config.toml" | jq -c .)" '["mine"]' "grok: a server of a disabled plugin is not listed separately"
+DMCP="$(GFF_AI_MCP_AWS_MCP=false bash "$SYNC" --dry-run 2>&1)"
+assert_contains "$DMCP" "DRY-RUN: grok MCP server aws-mcp -> disabled_mcp_servers" "grok: dry-run prints the planned MCP disable"
+GROK_STUB_SIGNED_IN=0 GFF_AI_GROK_PLUGINS=false GFF_AI_MCP_AWS_MCP=false grok_run >/dev/null
+assert_eq "$(yq -p toml -o json '.disabled_mcp_servers' "$GR/config.toml" | jq -c .)" '["mine"]' "grok: ai.grok.plugins=false skips the MCP flags too"
+rm -rf "$GR"
+
 echo "----"
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -10,6 +10,12 @@
 #                               ~/.claude/settings.json, matched on the command
 #                               or URL in the installed plugin's .mcp.json)
 #   ai.connectors.claude-ai=false  disableClaudeAiConnectors: true
+#   ai.grok.plugins=false       skip the Grok Build section entirely. Otherwise the
+#                               same ai.plugin.<name> / ai.mcp.<server> flags apply to
+#                               grok: plugin disable, and the server name added to
+#                               disabled_mcp_servers in ~/.grok/config.toml. Installs
+#                               need a signed-in grok (every grok plugin verb does);
+#                               signed out, the install pass is skipped with a note.
 # Setting a flag back on removes only what this script wrote (it keeps a record
 # in $SYNC_PLUGINS_STATE_DIR/claude-mcp-flags.json).
 #
@@ -424,6 +430,121 @@ ${name}"
     [ "$any" = "0" ] && echo "sync-plugins: no Antigravity plugin sources in manifest (nothing to do)."
 }
 
+# --- Grok Build (xAI `grok`) -------------------------------------------------
+# Same manifest, same flags. Differences that matter:
+#   - Every `grok plugin ...` verb refuses to run signed out ("Not signed in"),
+#     so installs/enables are skipped with a note until `grok login`.
+#   - `grok plugin install` stops at a trust prompt unless given --trust.
+#   - MCP on/off is a documented config key (`disabled_mcp_servers` in
+#     ~/.grok/config.toml), so the ai.mcp.<server> flags are applied there with
+#     yq — no sign-in needed — and recorded in a state file so a flag turned
+#     back on undoes only what this script wrote (as for Claude).
+GROK_CONFIG_FILE="${GROK_CONFIG_FILE:-${GROK_HOME:-$HOME/.grok}/config.toml}"
+
+# grok_signed_in — 0 when a grok plugin verb runs (i.e. grok is signed in).
+grok_signed_in() {
+    local out rc=0
+    out="$("${GUARD[@]+"${GUARD[@]}"}" grok plugin list </dev/null 2>&1)" || rc=$?
+    [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -qi "not signed in"
+}
+
+# grok_plugin_cmd <verb> <plugin> [extra...] — non-interactive; "already ..."
+# and "not installed" outcomes are quiet successes, anything else warns.
+grok_plugin_cmd() {
+    local verb="$1" plugin="$2" out rc=0
+    shift 2
+    if [ "$DRY_RUN" = "1" ]; then
+        echo "DRY-RUN: grok plugin $verb $plugin${*:+ $*}"
+        return 0
+    fi
+    echo "+ grok plugin $verb $plugin${*:+ $*}"
+    out="$("${GUARD[@]+"${GUARD[@]}"}" grok plugin "$verb" "$plugin" "$@" </dev/null 2>&1)" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        [ -n "$out" ] && echo "$out"
+    elif printf '%s' "$out" | grep -qiE "already (enabled|disabled|installed|up to date)|not installed|not found"; then
+        echo "  ($plugin: $verb — nothing to do)"
+    else
+        printf '%s\n' "$out" >&2
+        echo "sync-plugins: WARNING — grok plugin $verb $plugin failed (rc=$rc); continuing." >&2
+    fi
+}
+
+sync_grok() {
+    if ! gff_on ai.grok.plugins; then
+        gff_skip_msg ai.grok.plugins
+        return 0
+    fi
+    if [ "$DRY_RUN" = "0" ]; then
+        if ! command -v grok >/dev/null 2>&1; then
+            echo "sync-plugins: 'grok' CLI not on PATH; skipping Grok plugins."
+            return 0
+        fi
+        if ! grok_signed_in; then
+            echo "sync-plugins: grok is not signed in; skipping Grok plugin installs (run 'grok login', or 'grok login --device-code' headless, then re-run sync-plugins)."
+            return 0
+        fi
+    fi
+    while IFS= read -r src; do
+        { [ -z "$src" ] || [ "$src" = "null" ]; } && continue
+        run grok plugin marketplace add "$src"
+    done < <(yq '.marketplaces[] | select(.grok != null) | .grok' "$MANIFEST")
+    run grok plugin marketplace update
+    while IFS='|' read -r name plugin; do
+        { [ -z "$plugin" ] || [ "$plugin" = "null" ]; } && continue
+        if ! gff_on "ai.plugin.$name"; then
+            grok_plugin_cmd disable "$plugin"
+            continue
+        fi
+        grok_plugin_cmd install "$plugin" --trust
+        grok_plugin_cmd enable "$plugin"
+        grok_plugin_cmd update "$plugin"
+    done < <(yq '.plugins[] | select(.enabled == true) | select(.grok.plugin != null) | .name + "|" + .grok.plugin' "$MANIFEST")
+}
+
+# sync_grok_mcp_flags — apply ai.mcp.<server> to disabled_mcp_servers in the
+# grok config. Names this script added earlier (the state file) are replaced
+# by the current set, so a flag turned back on is undone; every other entry in
+# the file is left alone. Works signed out.
+sync_grok_mcp_flags() {
+    gff_on ai.grok.plugins || return 0
+    local want="[]" name servers s
+    if ! command -v jq >/dev/null 2>&1; then
+        env | grep -q '^GFF_AI_MCP_.*=false$' && echo "sync-plugins: WARNING — jq is not on PATH; the ai.mcp flags were not applied to grok." >&2
+        return 0
+    fi
+    while IFS='|' read -r name servers; do
+        gff_on "ai.plugin.$name" || continue # the plugin is off: none of its servers load
+        for s in $servers; do
+            gff_on "ai.mcp.$s" && continue
+            [ "$DRY_RUN" = "1" ] && echo "DRY-RUN: grok MCP server $s -> disabled_mcp_servers"
+            want="$(jq -c --arg s "$s" 'if index($s) then . else . + [$s] end' <<<"$want")"
+        done
+    done < <(yq '.plugins[] | select(.enabled == true) | select(.grok.plugin != null) | select(.mcp != null) | .name + "|" + (.mcp | join(" "))' "$MANIFEST")
+    [ "$DRY_RUN" = "1" ] && return 0
+    local state="$SYNC_PLUGINS_STATE_DIR/grok-mcp-flags.json" prev='[]' cur new kept
+    [ -f "$state" ] && prev="$(jq -c '.denied // []' "$state" 2>/dev/null || echo '[]')"
+    # Nothing asked for and nothing of ours to undo: leave the file untouched.
+    [ "$want" = "[]" ] && [ "$prev" = "[]" ] && return 0
+    command -v yq >/dev/null 2>&1 || return 0
+    [ -f "$GROK_CONFIG_FILE" ] || { mkdir -p "$(dirname "$GROK_CONFIG_FILE")"; : > "$GROK_CONFIG_FILE"; }
+    cur="$(yq -p toml -o json '.disabled_mcp_servers // []' "$GROK_CONFIG_FILE" 2>/dev/null | jq -c '.')" || {
+        echo "sync-plugins: WARNING — $GROK_CONFIG_FILE is not valid TOML; the ai.mcp flags were not applied to grok." >&2
+        return 0
+    }
+    kept="$(jq -c --argjson prev "$prev" 'map(select(. as $x | $prev | index($x) | not))' <<<"$cur")"
+    new="$(jq -cn --argjson kept "$kept" --argjson want "$want" '$kept + ($want | map(select(. as $x | $kept | index($x) | not)))')"
+    if [ "$new" != "$cur" ]; then
+        if [ "$new" = "[]" ]; then
+            yq -p toml -o toml -i 'del(.disabled_mcp_servers)' "$GROK_CONFIG_FILE"
+        else
+            ALLOW_JSON="$new" yq -p toml -o toml -i '.disabled_mcp_servers = (strenv(ALLOW_JSON) | from_json)' "$GROK_CONFIG_FILE"
+        fi
+        echo "sync-plugins: updated MCP flags in $GROK_CONFIG_FILE ($(jq 'length' <<<"$want") server(s) disabled for grok)"
+    fi
+    mkdir -p "$SYNC_PLUGINS_STATE_DIR"
+    jq -cn --argjson d "$(jq -cn --argjson want "$want" --argjson kept "$kept" '$want | map(select(. as $x | $kept | index($x) | not))')" '{denied: $d}' > "$state"
+}
+
 # Runtime-prerequisite check for the plugins whose MCP servers launch via
 # `uvx` (Astral's `uv` tool-runner — the npx equivalent for a PyPI CLI, a
 # single static binary with no Python prerequisite of its own). Neither uvx
@@ -447,5 +568,7 @@ echo "Syncing AI plugins from ${MANIFEST}$([ "$DRY_RUN" = "1" ] && echo ' (dry-r
 sync_claude
 sync_mcp_flags
 sync_antigravity
+sync_grok
+sync_grok_mcp_flags
 check_uvx_prereq
 echo "sync-plugins: done."
