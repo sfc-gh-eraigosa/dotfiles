@@ -93,9 +93,15 @@ trap cleanup EXIT
 version_of() { "$1" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n 1 || true; }
 # version_ge A B: A >= B as dotted numbers
 version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n 1)" = "$2" ]; }
-# has_pins BIN: every LPASS_EXTRA_PINS key is compiled into BIN (pins.h strings are literals)
+# has_pins BIN: BIN can log in to LastPass. lastpass-cli 1.6.2 (upstream #742)
+# removed certificate pinning, so it needs no pins; an older one has them when
+# every LPASS_EXTRA_PINS key is compiled into BIN (pins.h strings are literals).
+# Before this, brew's 1.6.2 was reported as unable to log in.
+LPASS_NO_PINNING_FROM=1.6.2
 has_pins() {
-    local p
+    local v p
+    v="$(version_of "$1")"
+    if [ -n "${v}" ] && version_ge "${v}" "${LPASS_NO_PINNING_FROM}"; then return 0; fi
     for p in ${LPASS_EXTRA_PINS[@]+"${LPASS_EXTRA_PINS[@]}"}; do grep -aqF "${p%%|*}" "$1" 2>/dev/null || return 1; done
 }
 # pins_awk MODE: the one reader of pins.h's `PK_PINS[] = {` … `};` array, so
@@ -106,8 +112,10 @@ has_pins() {
 # (`key|description` lines) it lacks appended; MODE check exits 1 unless each
 # of PINS is its own element.
 pins_awk() {
-    awk -v mode="$1" -v pins="${2:-}" '
-        BEGIN { n = split(pins, want, "\n") }
+    # The pins go in through the environment: BSD awk (macOS) refuses a newline
+    # inside a -v assignment.
+    PINS_LIST="${2:-}" awk -v mode="$1" '
+        BEGIN { pins = ENVIRON["PINS_LIST"]; n = split(pins, want, "\n") }
         /^[ \t]*const char \*PK_PINS\[\] = \{[ \t]*$/ { arrays++; inarr = 1; print; next }
         inarr && /^[ \t]*};[ \t]*$/ {
             if (mode == "patch") for (i = 1; i <= n; i++) {

@@ -40,6 +40,8 @@ esac
 exit 0
 NPM
     chmod +x "$H/bin/npm"
+    # A working node: the teardown asks `node -e 0` before it asks npm anything.
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$H/bin/node"; chmod +x "$H/bin/node"
     # A DANGLING symlink — the real-world post-migration state (the repo
     # target ai/gemini/aliases.sh was deleted); [ -e ] alone would miss it.
     ln -s "$H/repo-target-that-does-not-exist/aliases.sh" "$H/.config/gemini/aliases.sh"
@@ -172,5 +174,16 @@ if command -v script >/dev/null 2>&1; then
     assert_in_subshell "no deletion without an explicit yes" "[ -x '$H4/bin/gemini' ]"
 fi
 rm -rf "$H4"
+
+# === 8. A node that cannot start: no stderr, and npm is never asked ===
+# (a brew node whose icu4c dylib is gone aborts; bash would print "Abort trap"
+# for it, and fleet counts every stderr line as a warning)
+H8="$(make_sandbox)"
+printf '#!/usr/bin/env bash\nkill -ABRT $$\n' > "$H8/bin/node"; chmod +x "$H8/bin/node"
+rm -f "$H8/bin/gemini"
+ERR8="$(run_teardown "$H8" --yes 2>&1 >/dev/null </dev/null)"
+assert_eq "" "$ERR8" "broken node: nothing on stderr"
+assert_in_subshell "broken node: npm was never asked" "[ ! -e '$H8/npm.log' ]"
+rm -rf "$H8"
 
 _test_report

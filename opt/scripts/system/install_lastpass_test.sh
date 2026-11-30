@@ -246,6 +246,17 @@ assert_eq "$(grep -c '^brew install lastpass-cli$' "${LOG}")" "1" "macOS install
 assert_eq "$(grep -c 'sudo\|cmake' "${LOG}")" "0" "macOS never calls sudo or cmake"
 assert_eq "$(printf '%s' "${out}" | grep -c "brew's lpass lacks the LastPass CA pins")" "1" "macOS warns when brew's lpass lacks the pins"
 
+# 8b. lastpass-cli 1.6.2 removed certificate pinning (upstream #742): a 1.6.2 with
+# no pins in it can log in, so macOS says nothing and installs nothing, and a
+# Linux host that already has one builds nothing.
+out="$(run_lp STUB_OS=Darwin STUB_LPASS_VERSION=1.6.2)"; rc=$?
+assert_eq "${rc}" "0" "macOS with brew's 1.6.2 exits 0"
+assert_eq "$(printf '%s' "${out}" | grep -c "lacks the LastPass CA pins")" "0" "macOS: 1.6.2 needs no pins, so no warning"
+assert_eq "$(grep -c '^brew install' "${LOG}")" "0" "macOS: a working 1.6.2 is left alone"
+out="$(run_lp STUB_LPASS_VERSION=1.6.2)"; rc=$?
+assert_eq "${rc}" "0" "Linux with a 1.6.2 on PATH exits 0"
+assert_eq "$(grep -c '^cmake' "${LOG}")" "0" "Linux: a 1.6.2 on PATH is not rebuilt"
+
 # 9. Unsupported OS is refused.
 out="$(run_lp STUB_OS=FreeBSD)"; rc=$?
 assert_eq "${rc}" "1" "unsupported OS exits 1"

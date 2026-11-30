@@ -76,7 +76,12 @@ GEMINI_BIN="$(command -v gemini 2>/dev/null || true)"
 [ -n "$GEMINI_BIN" ] && FOUND+=("retired Gemini CLI binary on PATH: $GEMINI_BIN")
 
 NPM_HAS_GEMINI=0
-if command -v npm >/dev/null 2>&1 && npm ls -g @google/gemini-cli >/dev/null 2>&1; then
+# `node -e 0` first: a node whose dylib is gone (a brew node left behind by an
+# icu4c upgrade) aborts inside `npm ls`, and bash prints the crash to stderr,
+# which fleet counts as a warning every run. The probe runs in a subshell with
+# its own stderr closed because bash reports the crash on the stderr of the
+# shell that waited for it. A node that cannot start cannot hold the package.
+if command -v npm >/dev/null 2>&1 && ( exec 2>/dev/null; node -e 0; r=$?; exit $r ) >/dev/null && npm ls -g @google/gemini-cli >/dev/null 2>&1; then
     NPM_HAS_GEMINI=1
     [ -z "$GEMINI_BIN" ] && FOUND+=("retired npm package: @google/gemini-cli")
 fi
