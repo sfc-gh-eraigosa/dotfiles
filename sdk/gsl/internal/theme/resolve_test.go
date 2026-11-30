@@ -440,3 +440,20 @@ func TestResolve_SharedRule(t *testing.T) {
 		t.Errorf("tmux with COLORFGBG: got %q, want dark", got)
 	}
 }
+
+// ── Resolve: grok toolCtx ─────────────────────────────────────────────────────
+
+// Grok has no settings file gsl reads, and must never inherit the user's
+// Claude theme: with ~/.claude/settings.json saying "light", toolCtx "grok"
+// resolves exactly like an unknown tool (terminal detection), not like claude.
+func TestResolve_Grok_DoesNotReadClaudeSettings(t *testing.T) {
+	home := t.TempDir()
+	writeClaudeSettings(t, home, "light")
+	env := func(string) string { return "" }
+	if got, want := theme.Resolve("grok", env, home), theme.Resolve("", env, home); got != want {
+		t.Errorf("theme.Resolve(grok) = %q, want the unknown-tool result %q", got, want)
+	}
+	if theme.Resolve("grok", env, home) == theme.Resolve("claude", env, home) && theme.Resolve("claude", env, home) == "light" {
+		t.Error("grok inherited the Claude light theme")
+	}
+}

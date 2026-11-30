@@ -115,8 +115,9 @@ if [ -d "$BASE_DIR/ai/claude/commands" ]; then
     done
 fi
 
-# --- gsl status-line shim (same shim Claude and agy use; it execs `gsl render`).
-SHIM_SRC="$BASE_DIR/ai/claude/statusline-command.sh"
+# --- gsl status-line shim: like Claude's, but exports GSL_TOOL=grok first (grok's
+# payload has no self-identifying key). It execs `gsl render`.
+SHIM_SRC="$BASE_DIR/ai/grok/statusline-command.sh"
 SHIM_DEST="$GROK_HOME/statusline.sh"
 if gff_on ai.grok.statusline; then
     if [ -f "$SHIM_SRC" ]; then

@@ -48,6 +48,12 @@ assert_eq "$(jq -r '.hooks.PreToolUse[0].hooks[0].failClosed' "$H/.grok/hooks/gu
 assert_file_exists "$H/.grok/commands/sync.md" "slash command copied"
 assert_file_exists "$H/.grok/statusline.sh" "gsl shim copied"
 assert_eq "$([ -x "$H/.grok/statusline.sh" ] && echo exec)" "exec" "shim executable"
+assert_grep "shim tells gsl the host is grok" 'export GSL_TOOL=grok' "$H/.grok/statusline.sh"
+# the shim really exports it to gsl, and still falls back with no gsl binary
+mkdir -p "$H/opt/bin"; printf '#!/bin/sh\necho "tool=$GSL_TOOL"\n' > "$H/opt/bin/gsl"; chmod +x "$H/opt/bin/gsl"
+assert_eq "$(echo '{}' | bash "$H/.grok/statusline.sh")" "tool=grok" "shim runs gsl render with GSL_TOOL=grok"
+rm -f "$H/opt/bin/gsl"
+assert_eq "$(echo '{}' | bash "$H/.grok/statusline.sh" | grep -c .)" "1" "no gsl binary: shim still prints one fallback line"
 assert_eq "$(find "$H" -type l | grep -c .)" "0" "no symlinks created"
 assert_eq "$(grep -rl "$BASE_DIR_MARK" "$H/.grok" 2>/dev/null | grep -c .)" "0" "no repo-internal path leaked into ~/.grok"
 cleanup

@@ -1,6 +1,14 @@
 # gsl — Go Status Line (`sdk/gsl`)
 
-`gsl` renders a powerline-style status bar for Claude Code and Antigravity CLI.
+`gsl` renders a powerline-style status bar for Claude Code, Antigravity CLI and Grok Build.
+
+- **Host detection** (`cmd/statusline.go` `deriveToolCtx`): `GSL_TOOL=grok` (set by the grok shim,
+  `ai/grok/statusline-command.sh` -> `~/.grok/statusline.sh`) is authoritative because grok's payload
+  has no self-identifying key; agy is detected by its in-band `product` key; everything else
+  populated is Claude. Grok gets no Claude usage link and never reads `~/.claude/settings.json`.
+  The grok fixture (`internal/payload/testdata/grok_doc.json`) is built from grok's documented
+  payload, **not a live capture** — replace it with a byte capture from a signed-in host.
+  Known gap: the `mcp` segment still reflects `claude mcp list`.
 
 - **Module path:** `github.com/sfc-gh-eraigosa/dotfiles/sdk/gsl`
 - **Binary:** `gsl` (installed to `~/opt/bin/gsl` by `install.sh`)
