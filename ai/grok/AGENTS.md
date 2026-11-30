@@ -12,13 +12,26 @@ the shared skills + slash commands, the plugin manifest, and the `gsl` status li
 Each file below has a Claude / agy twin under [`../claude/`](../claude/) and
 [`../antigravity/`](../antigravity/).
 
-## gff flags (all default **on**)
+## gff flags — grok is **OPT-IN (default off)**
+
+Grok is off everywhere until you turn it on, so merging this changes nothing on any host:
+
+```
+gff set install.tools.grok true     # the binary
+gff set install.ai.grok true        # configuration, skills, plugins, status line
+gff set install.windows.grok true   # native Windows (Desktop deploy)
+./install.sh                        # from the main checkout, never a worktree
+```
+
+The three install-level flags use the fail-closed `gff_opt_in` gate: an unset flag, a missing
+`gff`, or any value other than exactly `true` means skip. The `ai.grok.*` sub-flags default on
+*inside* an enabled `install.ai.grok`.
 
 | Flag | Covers | Phase |
 | :-- | :-- | :-- |
-| `install.tools.grok` | the binary (`grok_install.sh`) — Pi / Jetson / Spark / x86_64 Linux / macOS / WSL | deps (cached Docker layer) |
-| `install.ai.grok` | configuration (`install_grok_skills.sh`) **and** the `~/.grok/skills` destination of sync-skills | config (per commit) |
-| `install.windows.grok` | native Windows `grok.exe` via the Desktop deploy (`opt/Desktop/Apps/scripts/install-grok.ps1`) | Windows only |
+| `install.tools.grok` (opt-in) | the binary (`grok_install.sh`) — Pi / Jetson / Spark / x86_64 Linux / macOS / WSL | deps (cached Docker layer) |
+| `install.ai.grok` (opt-in) | configuration (`install_grok_skills.sh`) **and** the `~/.grok/skills` destination of sync-skills | config (per commit) |
+| `install.windows.grok` (opt-in) | native Windows `grok.exe` via the Desktop deploy (`opt/Desktop/Apps/scripts/install-grok.ps1`) | Windows only |
 | `ai.grok.hooks` | guard files + `guards.json` + `compat.claude.hooks = false` | inside the config step |
 | `ai.grok.plugins` | the `grok:` rows of `ai/plugins.yaml` (sync-plugins) and the MCP flags for grok | inside sync-plugins |
 | `ai.grok.statusline` | `~/.grok/statusline.sh` + `[ui.status_line]` | inside the config step |

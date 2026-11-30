@@ -1,7 +1,8 @@
 #!/bin/bash
 # Sanity check for the Grok Build dotfiles integration (mirrors
 # ai/claude/scripts/sanity_check.sh). Exits non-zero on the first FAIL.
-# Honors the gff flags: a part switched off on this host is SKIPPED, not failed.
+# Honors the gff flags: grok is OPT-IN (default off), so with the flags unset every
+# check is SKIPPED, not failed. A part switched off on this host is skipped too.
 #
 # Uses only `grok --version` — every other grok subcommand refuses to run signed out.
 set -e
@@ -11,12 +12,14 @@ GROK_HOME="${GROK_HOME:-$HOME/.grok}"
 # shellcheck source=../../../opt/lib/gff.sh
 [ -f "$BASE_DIR/opt/lib/gff.sh" ] && . "$BASE_DIR/opt/lib/gff.sh"
 type gff_on >/dev/null 2>&1 || gff_on() { return 0; }
+# The binary and the configuration are OPT-IN (default off): fail-closed when unknown.
+type gff_opt_in >/dev/null 2>&1 || gff_opt_in() { return 1; }
 
 echo "Starting Grok Sanity Check..."
 
 # 1. CLI presence + health (xAI's layout first, then PATH) — gff install.tools.grok
-if ! gff_on install.tools.grok; then
-    echo "SKIP: install.tools.grok=false"
+if ! gff_opt_in install.tools.grok; then
+    echo "SKIP: install.tools.grok is opt-in and not enabled"
     GROK_VER="skipped"
 else
 echo "Verifying Grok CLI..."
@@ -41,8 +44,8 @@ fi
 # Everything below is the CONFIGURATION (install.ai.grok): hooks, skills, commands,
 # status line, aliases. A host that turned it off has none of it, and that is not a failure.
 CONFIG="$GROK_HOME/config.toml"
-if ! gff_on install.ai.grok; then
-    echo "SKIP: install.ai.grok=false — configuration checks skipped"
+if ! gff_opt_in install.ai.grok; then
+    echo "SKIP: install.ai.grok is opt-in and not enabled — configuration checks skipped"
     echo "Grok Sanity Check complete."
     exit 0
 fi

@@ -30,7 +30,9 @@ Plugins are installed from Anthropic's official marketplace (`claude-plugins-off
 Plugins are git-source based, installed via `agy plugin install <source>`. Legacy Gemini CLI extension repositories (e.g., the `gemini-cli-extensions` organization) remain valid sources.
 - **Manage**: `agy plugin list` / `install` / `enable`; `agy plugin import gemini|claude` imports a legacy setup.
 
-### Grok Build (`grok`)
+### Grok Build (`grok`) — opt-in
+Off by default. Enable per host with `gff set install.ai.grok true` (and `install.tools.grok true` for the binary); until then `sync-plugins` skips the whole grok section with a note.
+
 Grok reads **Claude marketplaces** (`.claude-plugin/` indexes), so each non-synced plugin row carries a
 `grok: { plugin: <id> }` block next to its `claude:` block and both marketplaces carry a `grok:` source.
 `sync-plugins` runs `grok plugin marketplace add`, then per row `install <id> --trust` (without `--trust`

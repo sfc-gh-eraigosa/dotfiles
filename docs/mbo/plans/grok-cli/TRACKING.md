@@ -47,7 +47,7 @@
 - [ ] Live evidence: Pi · Jetson · Spark · macOS · WSL · native Windows
 - [ ] `make lint-shell lint-portability security skill-evals` + `gff lint` green
 - [ ] `sdk/gsl` ≥60%, `-race` clean
-- [ ] Every flag default on, skip + restore tested
+- [x] Install-level flags default OFF (opt-in), skip + enable tested (see spec §10); `ai.grok.*` sub-flags default on inside them
 
 ## 4. Blockers & escalations
 - **Needs the user:** `grok login --device-code` on this Pi — unlocks `grok plugin`, `grok inspect`, `grok mcp` and real hook / status-line payload captures (Task 13).

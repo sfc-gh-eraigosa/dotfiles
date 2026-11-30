@@ -405,6 +405,16 @@ rm -rf "$MCP_ROOT" "$MCP_FAKE"
 # ---------------------------------------------------------------------------
 # Grok Build (grok:) — manifest, dry-run, signed-in / signed-out, flags
 # ---------------------------------------------------------------------------
+# Grok is OPT-IN (install.ai.grok, default off): nothing for grok unless it is exactly true.
+GDEF="$(bash "$SYNC" --dry-run 2>&1)"
+assert_not_contains "$GDEF" "DRY-RUN: grok" "grok: default (flag unset) plans nothing for grok"
+assert_contains "$GDEF" "grok is opt-in and not enabled" "grok: default says it is opt-in and how to enable it"
+assert_contains "$GDEF" "DRY-RUN: claude plugin install superpowers@claude-plugins-official" "grok: default leaves the claude section alone"
+GFALSE="$(GFF_INSTALL_AI_GROK=false bash "$SYNC" --dry-run 2>&1)"
+assert_not_contains "$GFALSE" "DRY-RUN: grok" "grok: install.ai.grok=false plans nothing for grok"
+GYES="$(GFF_INSTALL_AI_GROK=yes bash "$SYNC" --dry-run 2>&1)"
+assert_not_contains "$GYES" "DRY-RUN: grok" "grok: only the exact value 'true' enables it (fail-closed)"
+export GFF_INSTALL_AI_GROK=true   # the rest of this section tests grok ENABLED
 GOUT="$(bash "$SYNC" --dry-run 2>&1)"
 assert_contains "$GOUT" "DRY-RUN: grok plugin marketplace add anthropics/claude-plugins-official" "grok: adds the official marketplace"
 assert_contains "$GOUT" "DRY-RUN: grok plugin marketplace add forrestchang/andrej-karpathy-skills" "grok: adds the karpathy marketplace"
@@ -470,6 +480,7 @@ assert_contains "$DMCP" "DRY-RUN: grok MCP server aws-mcp -> disabled_mcp_server
 GROK_STUB_SIGNED_IN=0 GFF_AI_GROK_PLUGINS=false GFF_AI_MCP_AWS_MCP=false grok_run >/dev/null
 assert_eq "$(yq -p toml -o json '.disabled_mcp_servers' "$GR/config.toml" | jq -c .)" '["mine"]' "grok: ai.grok.plugins=false skips the MCP flags too"
 rm -rf "$GR"
+unset GFF_INSTALL_AI_GROK
 
 echo "----"
 echo "PASS=$PASS FAIL=$FAIL"

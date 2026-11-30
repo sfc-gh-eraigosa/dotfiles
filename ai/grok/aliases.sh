@@ -103,7 +103,7 @@ grok-config() {
             printf '%s\n' "$grok_all" | sed '/^$/d; s/^/    /'
             grok_rc=0
             if [ -z "$grok_resolved" ]; then
-                echo "  WARNING: grok is not installed. Re-run install.sh (gff install.tools.grok)."
+                echo "  WARNING: grok is not installed. It is opt-in: gff set install.tools.grok true, then re-run install.sh."
                 grok_rc=1
             elif [ ! -s "$grok_resolved" ]; then
                 echo "  WARNING: $grok_resolved is an EMPTY file (truncated install)."
