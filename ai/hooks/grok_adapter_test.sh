@@ -47,6 +47,7 @@ assert_eq "$(decide '{"toolName":"read_file","toolInput":{"path":"x"},"toolInput
 
 # === sensitive roots (file tools) ===
 assert_eq "$(decide "$(file_call search_replace "$HOME/.ssh/id_test")")" "ask" "search_replace under ~/.ssh -> ask"
+# shellcheck disable=SC2088 # a literal "~" in the payload is the case under test
 assert_eq "$(decide "$(file_call write '~/.aws/credentials')")" "ask" "write under ~/.aws (tilde) -> ask"
 assert_eq "$(decide "$(file_call hashline_edit "$HOME/.config/gss/approval.token")")" "ask" "hashline_edit under ~/.config/gss -> ask"
 assert_eq "$(decide "$(file_call search_replace "$HOME/.kube/config")")" "ask" "search_replace under ~/.kube -> ask"

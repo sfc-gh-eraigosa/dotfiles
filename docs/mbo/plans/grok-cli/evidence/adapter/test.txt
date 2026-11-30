@@ -27,4 +27,5 @@ PASS: search_replace is translated to replace
 PASS: file_path carried through
 PASS: guard exit 3 -> ask
 PASS=27 FAIL=0
-lint-shell rc=0, lint-portability rc=0
+make lint-shell rc=0
+make lint-portability rc=0
