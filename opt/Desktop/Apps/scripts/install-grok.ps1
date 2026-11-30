@@ -3,8 +3,8 @@
   Install or update the native Windows Grok Build CLI (grok.exe, xAI).
 
 .DESCRIPTION
-  User-level (no elevation). Called from setup-apps.ps1 behind the gff flag
-  install.windows.grok (default on); safe to run standalone and to re-run.
+  User-level (no elevation). Called from setup-apps.ps1 behind the OPT-IN gff flag
+  install.windows.grok (default off); safe to run standalone and to re-run.
 
   - Runs xAI's installer (https://x.ai/cli/install.ps1) from a DOWNLOADED FILE,
     never evaluated straight off the network, so what ran is on disk if

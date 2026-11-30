@@ -479,6 +479,15 @@ DMCP="$(GFF_AI_MCP_AWS_MCP=false bash "$SYNC" --dry-run 2>&1)"
 assert_contains "$DMCP" "DRY-RUN: grok MCP server aws-mcp -> disabled_mcp_servers" "grok: dry-run prints the planned MCP disable"
 GROK_STUB_SIGNED_IN=0 GFF_AI_GROK_PLUGINS=false GFF_AI_MCP_AWS_MCP=false grok_run >/dev/null
 assert_eq "$(yq -p toml -o json '.disabled_mcp_servers' "$GR/config.toml" | jq -c .)" '["mine"]' "grok: ai.grok.plugins=false skips the MCP flags too"
+# a config.toml with a syntax error: warn, leave config and state alone (never truncate the state file)
+GB="$(mktemp -d)"; mkdir -p "$GB/state"
+echo '{"denied":["recorded-earlier"]}' > "$GB/state/grok-mcp-flags.json"
+printf 'this is [not valid toml\n' > "$GB/config.toml"; cp "$GB/config.toml" "$GB/config.keep"
+BOUT="$(GFF_INSTALL_AI_GROK=true GFF_AI_MCP_AWS_MCP=false GROK_STUB_LOG="$GB/log" GROK_CONFIG_FILE="$GB/config.toml" SYNC_PLUGINS_STATE_DIR="$GB/state" CLAUDE_SETTINGS_FILE="$GB/c.json" CLAUDE_PLUGINS_DIR="$GB/p" PATH="$GBIN:$PATH" GROK_STUB_SIGNED_IN=0 bash "$SYNC" 2>&1)"
+assert_contains "$BOUT" "is not valid TOML" "grok: an unparseable config.toml is reported"
+assert_eq "$(cmp -s "$GB/config.toml" "$GB/config.keep" && echo same || echo changed)" "same" "grok: …and left untouched"
+assert_eq "$(jq -c . "$GB/state/grok-mcp-flags.json")" '{"denied":["recorded-earlier"]}' "grok: …and the state file is NOT truncated"
+rm -rf "$GB"
 rm -rf "$GR"
 unset GFF_INSTALL_AI_GROK
 

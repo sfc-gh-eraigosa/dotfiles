@@ -73,13 +73,20 @@ else
         have="$(yq -p toml -o json ".$p // null" "$tmp")"
         if [ "$want" = "$have" ]; then
             yq -p toml -o toml -i "del(.$p)" "$tmp"
+            # Prune ONLY the ancestors this delete just emptied ([ui.status_line],
+            # [compat.claude], then [compat]) — a bare header can fail a strict config
+            # parse and is clutter. An empty table the host or grok wrote on purpose
+            # ([plugins], [mcp_servers]) is not ours to remove.
+            anc="${p%.*}"; cur="$p"
+            while [ "$anc" != "$cur" ]; do
+                if [ "$(yq -p toml -o json ".$anc | ((tag == \"!!map\") and (length == 0))" "$tmp" 2>/dev/null)" = "true" ]; then
+                    yq -p toml -o toml -i "del(.$anc)" "$tmp"
+                else
+                    break
+                fi
+                cur="$anc"; anc="${anc%.*}"
+            done
         fi
-    done
-    # Prune tables the deletes emptied ([ui.status_line], [compat.claude]): a bare
-    # header can fail a strict config parse and leaves clutter. Repeat so a parent
-    # emptied by its child's removal goes too.
-    for _ in 1 2 3; do
-        yq -p toml -o toml -i 'del(.. | select(tag == "!!map" and length == 0 and path | length > 0))' "$tmp" 2>/dev/null || break
     done
     yq -p toml -o json '.' "$tmp" >/dev/null 2>&1 || die "unset produced invalid TOML; host left untouched"
     cat "$tmp" > "$host"

@@ -531,23 +531,29 @@ sync_grok_mcp_flags() {
         done
     done < <(yq '.plugins[] | select(.enabled == true) | select(.grok.plugin != null) | select(.mcp != null) | .name + "|" + (.mcp | join(" "))' "$MANIFEST")
     [ "$DRY_RUN" = "1" ] && return 0
-    local state="$SYNC_PLUGINS_STATE_DIR/grok-mcp-flags.json" prev='[]' cur new kept
+    local state="$SYNC_PLUGINS_STATE_DIR/grok-mcp-flags.json" prev='[]' cur cur_raw new kept
     [ -f "$state" ] && prev="$(jq -c '.denied // []' "$state" 2>/dev/null || echo '[]')"
     # Nothing asked for and nothing of ours to undo: leave the file untouched.
     [ "$want" = "[]" ] && [ "$prev" = "[]" ] && return 0
     command -v yq >/dev/null 2>&1 || return 0
     [ -f "$GROK_CONFIG_FILE" ] || { mkdir -p "$(dirname "$GROK_CONFIG_FILE")"; : > "$GROK_CONFIG_FILE"; }
-    cur="$(yq -p toml -o json '.disabled_mcp_servers // []' "$GROK_CONFIG_FILE" 2>/dev/null | jq -c '.')" || {
-        echo "sync-plugins: WARNING — $GROK_CONFIG_FILE is not valid TOML; the ai.mcp flags were not applied to grok." >&2
+    # yq on its own (a pipeline's status is jq's, which would mask a TOML syntax error).
+    cur_raw="$(yq -p toml -o json '.disabled_mcp_servers // []' "$GROK_CONFIG_FILE" 2>/dev/null)" && cur="$(jq -c '.' <<<"$cur_raw" 2>/dev/null)" && [ -n "$cur" ] || {
+        echo "sync-plugins: WARNING — $GROK_CONFIG_FILE is not valid TOML; the ai.mcp flags were not applied to grok (state file left as it was)." >&2
         return 0
     }
     kept="$(jq -c --argjson prev "$prev" 'map(select(. as $x | $prev | index($x) | not))' <<<"$cur")"
     new="$(jq -cn --argjson kept "$kept" --argjson want "$want" '$kept + ($want | map(select(. as $x | $kept | index($x) | not)))')"
     if [ "$new" != "$cur" ]; then
+        local ok=0
         if [ "$new" = "[]" ]; then
-            yq -p toml -o toml -i 'del(.disabled_mcp_servers)' "$GROK_CONFIG_FILE"
+            yq -p toml -o toml -i 'del(.disabled_mcp_servers)' "$GROK_CONFIG_FILE" && ok=1
         else
-            ALLOW_JSON="$new" yq -p toml -o toml -i '.disabled_mcp_servers = (strenv(ALLOW_JSON) | from_json)' "$GROK_CONFIG_FILE"
+            ALLOW_JSON="$new" yq -p toml -o toml -i '.disabled_mcp_servers = (strenv(ALLOW_JSON) | from_json)' "$GROK_CONFIG_FILE" && ok=1
+        fi
+        if [ "$ok" != 1 ]; then
+            echo "sync-plugins: WARNING — could not update $GROK_CONFIG_FILE; the ai.mcp flags were not applied to grok (state file left as it was)." >&2
+            return 0
         fi
         echo "sync-plugins: updated MCP flags in $GROK_CONFIG_FILE ($(jq 'length' <<<"$want") server(s) disabled for grok)"
     fi

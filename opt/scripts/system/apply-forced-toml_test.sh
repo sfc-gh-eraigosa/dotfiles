@@ -111,4 +111,12 @@ assert_grep_negative "no bare [ui.status_line] header left" '^\[ui\.status_line\
 assert_eq "$(get "$T/p.toml" '.ui.theme')" '"dark"' "…while [ui] keeps its own keys"
 assert_eq "$(get "$T/p.toml" '.mine.x')" '1' "…and unrelated tables survive"
 
+# --- the prune is scoped to what unset emptied: an intentionally empty host table stays ---
+printf '[plugins]\n[mcp_servers]\n[ui.status_line]\ntype = "command"\ncommand = "~/.grok/statusline.sh"\n[compat.claude]\nhooks = false\n' > "$T/q.toml"
+bash "$APPLY" unset "$T/q.toml" "$T/hookfrag.toml"
+assert_grep "an intentionally empty [plugins] survives unset" '^\[plugins\]' "$T/q.toml"
+assert_grep "an intentionally empty [mcp_servers] survives unset" '^\[mcp_servers\]' "$T/q.toml"
+assert_grep_negative "…while the emptied [ui.status_line] is pruned" '^\[ui\.status_line\]' "$T/q.toml"
+assert_grep_negative "…and the emptied [compat.claude] is pruned" '^\[compat' "$T/q.toml"
+
 _test_report

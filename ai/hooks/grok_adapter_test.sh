@@ -106,4 +106,12 @@ echo '{"toolName":"search_replace","toolInput":{"file_path":"/tmp/a.txt","edits"
 assert_in_subshell "strings inside edits[] reach the guards" "jq -r .tool_input.new_string '$NS/seen.json' | grep -q NESTED-ONE && jq -r .tool_input.new_string '$NS/seen.json' | grep -q NESTED-TWO"
 rm -rf "$NS"
 
+# === a file tool whose path we cannot read is never silently allowed ===
+assert_eq "$(decide '{"toolName":"search_replace","toolInput":{"filePath":"/x/.ssh/authorized_keys","new_string":"k"},"cwd":"/tmp"}')" "ask" "unrecognised path key (filePath) -> ask, not allow"
+assert_eq "$(decide '{"toolName":"write","toolInput":{"content":"x"},"cwd":"/tmp"}')" "ask" "no path at all -> ask"
+assert_in_subshell "…and the reason says the check could not run" \
+    "printf '%s' '{\"toolName\":\"write\",\"toolInput\":{\"content\":\"x\"},\"cwd\":\"/tmp\"}' | bash '$ADAPTER' safety_guard.sh | jq -r .reason | grep -q 'could not find the target path'"
+assert_eq "$(decide '{"toolName":"write","toolInput":{"file_path":".ssh/config","content":"x"}}')" "ask" "relative path with NO cwd -> ask (never guess /<path>)"
+assert_eq "$(decide '{"toolName":"write","toolInput":{"file_path":"/tmp/ok.txt","content":"x"}}')" "allow" "absolute path with no cwd still works -> allow"
+
 _test_report

@@ -121,6 +121,39 @@ assert_in_subshell "healthy grok elsewhere on PATH, outdated: installer runs onc
 assert_in_subshell "a BROKEN grok elsewhere on PATH is not trusted: installer runs" \
     "$mk_sandbox mkdir -p \"\$H/npmbin\"; : > \"\$H/npmbin/grok\"; chmod +x \"\$H/npmbin/grok\"; export PATH=\"\$H/npmbin:\$PATH\"; bash '$SCRIPT' >/dev/null 2>&1; [ -e \"\$H/installer.log\" ]"
 
+# --- npm fallback: the native binary will not run and NO node is on PATH -> nvm provides one, npm installs grok ---
+npm_fallback_case() {
+    local H B; H="$(mktemp -d)"; B="$H/stub"; mkdir -p "$B" "$H/.nvm"
+    cat > "$H/.nvm/nvm.sh" <<'N'
+nvm() {
+  case "$1" in
+    install) mkdir -p "$HOME/nodebin"
+             printf '#!/bin/sh\necho "npm $*" >> "%s/npm.log"\n' "$HOME" > "$HOME/nodebin/npm"
+             chmod +x "$HOME/nodebin/npm" ;;
+    use)     export PATH="$HOME/nodebin:$PATH" ;;
+  esac
+}
+N
+    # a native installer that "succeeds" but leaves a binary that prints no version
+    cat > "$B/curl" <<'S'
+#!/bin/sh
+out=''; url=''
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
+case "$url" in
+  */cli/stable) echo 1.2.3 ;;
+  *install.sh)  printf '#!/bin/bash\nmkdir -p "$HOME/.grok/bin"; : > "$HOME/.grok/bin/grok"; chmod +x "$HOME/.grok/bin/grok"\n' > "$out" ;;
+esac
+S
+    printf '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo aarch64 ;; *) echo Linux ;; esac\n' > "$B/uname"
+    chmod +x "$B/curl" "$B/uname"
+    ( export HOME="$H" PATH="$B:/usr/bin:/bin"; bash "$SCRIPT" >"$H/out.log" 2>&1 )
+    printf '%s' "$H"
+}
+NPM_H="$(npm_fallback_case)"
+assert_in_subshell "npm fallback: with no node on PATH, nvm installs one" "grep -q 'installing the latest LTS node via nvm' '$NPM_H/out.log'"
+assert_in_subshell "npm fallback: then npm installs xAI's package" "grep -q 'install -g @xai-official/grok' '$NPM_H/npm.log'"
+rm -rf "$NPM_H"
+
 # --- main: failure modes ------------------------------------------------------
 assert_in_subshell "no curl: clear error, non-zero" \
     "$mk_sandbox rm -f \"\$B/curl\"; for t in dirname grep mktemp tr head sed awk cat rm mkdir chmod timeout bash; do p=\$(command -v \$t) && ln -s \"\$p\" \"\$B/\$t\"; done; export PATH=\"\$B\"; bash '$SCRIPT' >\"\$H/out.log\" 2>&1; rc=\$?; [ \$rc -ne 0 ] && grep -qi 'curl is required' \"\$H/out.log\""

@@ -57,4 +57,8 @@ assert_in_subshell "doctor: duplicate PATH entries of the SAME binary count once
 assert_in_subshell "doctor: no grok at all -> rc 1, says install" \
     "$db export PATH=/usr/bin:/bin; out=\$(grok-config doctor); rc=\$?; [ \$rc -eq 1 ] && printf '%s' \"\$out\" | grep -q 'not installed'"
 
+# === no scratch variable leaks into the interactive shell ===
+assert_in_subshell "grok-config / grok_launch_flags leave no scratch globals behind" \
+    "H=\$(mktemp -d); export HOME=\$H XDG_CONFIG_HOME=\$H/cfg PATH=/usr/bin:/bin; . '$ALIASES'; mkdir -p \$H/a; printf '#!/bin/sh\\necho \"grok 1.0.92 (x)\"\\n' > \$H/a/grok; chmod +x \$H/a/grok; export PATH=\$H/a:\$PATH; grok-config doctor >/dev/null; grok-config status >/dev/null; grok_launch_flags tty x; leaked=''; for v in grok_tty grok_all grok_resolved grok_n grok_rc grok_d grok_yolo_state; do eval \"[ -n \\\"\\\${\$v-}\\\" ]\" && leaked=\"\$leaked \$v\"; done; [ -z \"\$leaked\" ]"
+
 _test_report

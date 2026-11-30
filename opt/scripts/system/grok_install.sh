@@ -28,7 +28,7 @@
 #
 # Env: GROK_VERSION (pin), GROK_CHANNEL (stable|alpha|enterprise, default
 # stable), GROK_NPM_FALLBACK=0 (disable the npm fallback), GROK_INSTALL_URL.
-# Gated by gff flag install.ai.grok in install.sh (not here).
+# Gated by the OPT-IN gff flag install.tools.grok in install.sh (not here).
 
 GROK_INSTALL_URL="${GROK_INSTALL_URL:-https://x.ai/cli/install.sh}"
 GROK_CHANNEL_BASE="${GROK_CHANNEL_BASE:-https://x.ai/cli}"
@@ -126,9 +126,20 @@ install_via_script() {
 install_via_npm() {
     [ "${GROK_NPM_FALLBACK:-1}" = "0" ] && return 1
     export NVM_DIR="$HOME/.nvm"
+    # Source nvm WITHOUT --no-use, as claude_install.sh does: this script is not an
+    # interactive shell (the profiles lazy-load nvm), so no node is on PATH until nvm
+    # activates one — and this fallback exists for the hosts where that matters.
     # shellcheck disable=SC1091
-    [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" --no-use
-    command -v npm >/dev/null 2>&1 || { echo "  npm not available; no fallback." >&2; return 1; }
+    [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+    if ! command -v npm >/dev/null 2>&1; then
+        if command -v nvm >/dev/null 2>&1; then
+            echo "  npm not found; installing the latest LTS node via nvm..."
+            nvm install --lts >/dev/null 2>&1 || true
+            nvm alias default 'lts/*' >/dev/null 2>&1 || true
+            nvm use default >/dev/null 2>&1 || true
+        fi
+        command -v npm >/dev/null 2>&1 || { echo "  npm not available (and no nvm to provide it); no fallback." >&2; return 1; }
+    fi
     if command -v npm_allow_scripts >/dev/null 2>&1; then
         npm_allow_scripts "$GROK_NPM_PKG"
     fi
@@ -199,7 +210,7 @@ main() {
     if grok_binary_healthy "${on_path:-$bin}"; then
         echo "Grok Build installed successfully: $("${on_path:-$bin}" --version </dev/null 2>/dev/null | head -1)"
         echo "Run 'grok login' (headless: 'grok login --device-code') to sign in."
-        [ -n "$on_path" ] || echo "NOTE: 'grok' is not on PATH yet; open a new shell (the profiles add ~/.grok/bin)."
+        [ -n "$on_path" ] || echo "NOTE: 'grok' is not on PATH yet; open a new shell: grok is reached through xAI's ~/.local/bin link, which the profiles already put on PATH."
         return 0
     fi
     echo "ERROR: grok is missing or broken after install (looked at ${on_path:-$bin})." >&2

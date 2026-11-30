@@ -6,7 +6,9 @@
 # injection below relies on; never executed by a bare POSIX sh).
 #
 # Mirrors ai/claude/aliases.sh and ai/antigravity/aliases.sh: the same
-# wrapper + `*-config` pair, so all three assistants start the same way.
+# wrapper + `*-config` pair, so all three assistants start the same way. Scratch
+# variables are `local` so nothing leaks into the interactive shell (the one
+# deliberate global is GROK_LAUNCH_FLAGS, the array the wrapper reads).
 #
 # Commands:
 #
@@ -50,6 +52,7 @@ GROK_YOLO_FILE="$GROK_CONFIG_DIR/yolo.enabled"
 #   $1     : "tty" if stdin is an interactive terminal, anything else otherwise
 #   $2..   : the user's grok args
 grok_launch_flags() {
+    local grok_tty
     GROK_LAUNCH_FLAGS=()
     grok_tty="$1"
     shift
@@ -58,6 +61,7 @@ grok_launch_flags() {
 }
 
 grok() {
+    local grok_tty
     if [ -n "$TMUX_PANE" ]; then
         command -v tmux-mgr >/dev/null 2>&1 && tmux-mgr pane anchor "grok" 2>/dev/null || true
     elif tmux info >/dev/null 2>&1; then
@@ -72,6 +76,7 @@ grok() {
 }
 
 grok-config() {
+    local grok_all grok_resolved grok_n grok_rc grok_d grok_yolo_state
     mkdir -p "$GROK_CONFIG_DIR"
     case "$1" in
         yolo)

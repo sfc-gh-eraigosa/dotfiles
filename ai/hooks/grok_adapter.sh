@@ -123,6 +123,12 @@ done
 
 if [ "$TOOL" = "write_file" ] || [ "$TOOL" = "replace" ]; then
     FILE_PATH="$(printf '%s' "$CALL" | jq -r '.tool_input.file_path // empty')"
+    # grok's edit-tool input keys are not documented. A file tool whose path we could
+    # not read has NOT been checked against the sensitive roots — and this check is the
+    # only one for them — so it is never allowed through silently.
+    if [ -z "$FILE_PATH" ]; then
+        verdict ask "grok_adapter: could not find the target path in this $TOOL call (unrecognised input keys), so the sensitive-path check could not run — confirm"
+    fi
     if [ -n "$FILE_PATH" ]; then
         # shellcheck disable=SC2088  # matching a literal "~" in the payload string
         case "$FILE_PATH" in
@@ -133,7 +139,11 @@ if [ "$TOOL" = "write_file" ] || [ "$TOOL" = "replace" ]; then
         # lexically so ../.ssh/x and $HOME/proj/../.ssh/x are judged as what they are.
         case "$FILE_PATH" in
             /*) ;;
-            *) FILE_PATH="$(printf '%s' "$CALL" | jq -r '.cwd // empty')/$FILE_PATH" ;;
+            *)
+                CWD_P="$(printf '%s' "$CALL" | jq -r '.cwd // empty')"
+                # A relative path with no cwd cannot be resolved: do not guess "/<path>".
+                [ -n "$CWD_P" ] || verdict ask "grok_adapter: relative path '$FILE_PATH' with no cwd in the payload, so the sensitive-path check could not run — confirm"
+                FILE_PATH="$CWD_P/$FILE_PATH" ;;
         esac
         FILE_PATH="$(printf '%s' "$FILE_PATH" | awk -F/ '{
             n = 0
