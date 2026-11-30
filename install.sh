@@ -665,7 +665,7 @@ if command -v goenv &> /dev/null; then
   # An older goenv has no `use`, so fall back to the old verb there.
   goenv_set_global() {
     if goenv commands 2>/dev/null | grep -qx use; then
-      goenv use "$1" --global
+      goenv use "$1" --global || goenv global "$1"
     else
       goenv global "$1"
     fi
