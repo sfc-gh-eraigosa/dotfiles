@@ -55,6 +55,9 @@ RUN /home/$USERNAME/git/dotfiles/ai/antigravity/scripts/sanity_check.sh
 # Explicit Claude sanity at build-time — fails the image if the npm install or hook setup broke.
 # Sources .profile so the nvm-managed `claude` binary is on PATH.
 RUN bash -c "source ~/.profile && /home/$USERNAME/git/dotfiles/ai/claude/scripts/sanity_check.sh"
+# Grok Build: binary from the cached deps layer (install.tools.grok), configuration
+# from the config layer (install.ai.grok). Fails the image if either broke.
+RUN bash -c "source ~/.profile && /home/$USERNAME/git/dotfiles/ai/grok/scripts/sanity_check.sh"
 
 # ENTRYPOINT and CMD (dockerd-entrypoint.sh / sleep infinity) are inherited
 # from the base image.

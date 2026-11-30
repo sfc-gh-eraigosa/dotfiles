@@ -49,6 +49,9 @@ sets:
         description: Runs the macOS brew bundle block for the Brewfile extras including vault-setup.
         boolDefault: true
       # --- tools (15) ---
+      - path: install.tools.grok
+        description: Runs grok_install.sh, which installs xAI's Grok Build CLI (`grok`) - Raspberry Pi, Jetson, DGX Spark (aarch64 Linux), x86_64 Linux, macOS and WSL - by running xAI's installer from a downloaded file with its shell-rc edit switched off, then health-checking `--version`; falls back to the npm package when the native binary will not run. xAI publishes no checksum for the binary. Re-runs update it only when the stable channel is newer. Deps phase (cached Docker layer). Configuration is install.ai.grok; native Windows is install.windows.grok.
+        boolDefault: true
       - path: install.tools.sops
         description: Runs the install_sops.sh block that fetches the sops release binary.
         boolDefault: true
@@ -146,7 +149,7 @@ sets:
         description: Runs the Claude Code blocks (install_claude_skills.sh and claude_install.sh).
         boolDefault: true
       - path: install.ai.grok
-        description: Runs the Grok Build blocks (grok_install.sh, which installs the `grok` CLI from xAI's installer with the shell-rc edit switched off, and install_grok_skills.sh, which provisions ~/.grok config, hooks, commands and the status line). Linux (Raspberry Pi, Jetson, DGX Spark), macOS and WSL. The native Windows install is install.windows.grok.
+        description: Runs the Grok Build CONFIGURATION block (install_grok_skills.sh - ~/.grok config.toml forced subset, guard hooks, slash commands, the gsl status-line shim and the shell aliases; and the ~/.grok/skills destination of sync-skills). Needs yq. The `grok` binary itself is install.tools.grok; native Windows is install.windows.grok. Config phase (per commit).
         boolDefault: true
       - path: install.ai.google-cli
         description: Runs the google-cli-setup.sh block.
