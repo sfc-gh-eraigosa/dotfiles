@@ -167,7 +167,12 @@ function run_integration_tests() {
     docker run --privileged --rm "$IMAGE_NAME" bash -c "source ~/.profile && command -v git_add.sh && command -v antigravity_install.sh && command -v claude_install.sh"
 
     log "Verifying GSS Technical Guardrail..."
-    # gss push must refuse without a HEAD-bound approval token. v1.0 reworded
+    # With the approval handshake ON, gss push must refuse without a HEAD-bound
+    # approval token. The handshake has been OFF by default since 2026-11-23 (gff
+    # gss.approval-token.enabled; gated verbs then run directly), so a bare
+    # `gss push` here proceeds to a sync/rebase and this check failed on main.
+    # GSS_REQUIRE_APPROVAL=on turns the gate on for one run, which is exactly the
+    # guardrail under test. v1.0 reworded
     # the message (internal/approval) and pins exit code 22
     # (ExitApprovalTokenMissing). Assert BOTH the declared stable string and
     # the exit code, so a future reword or exit-code drift is caught.
@@ -180,7 +185,7 @@ function run_integration_tests() {
     # token first and reported "missing" from anywhere, so running from $HOME
     # passed by accident — it never touched git.)
     set +e
-    guard_out=$(docker run --privileged --rm "$IMAGE_NAME" bash -c "source ~/.profile && cd ~/git/dotfiles && gss push" 2>&1)
+    guard_out=$(docker run --privileged --rm "$IMAGE_NAME" bash -c "source ~/.profile && cd ~/git/dotfiles && GSS_REQUIRE_APPROVAL=on gss push" 2>&1)
     guard_rc=$?
     set -e
     if echo "$guard_out" | grep -q "missing or unreadable approval token" && [ "$guard_rc" -eq 22 ]; then
