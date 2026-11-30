@@ -233,6 +233,8 @@ unalias gss 2>/dev/null
 
 # Claude Code CLI helpers: claude (wrapper) and claude-config (yolo/remote on/off)
 [ -f "${HOME}/.config/claude/aliases.sh" ] && . "${HOME}/.config/claude/aliases.sh"
+# Grok Build CLI helpers: grok (wrapper) and grok-config (yolo on/off, doctor)
+[ -f "${HOME}/.config/grok/aliases.sh" ] && . "${HOME}/.config/grok/aliases.sh"
 
 # You may need to manually set your language environment
 # export LANG=en_US.UTF-8

@@ -36,10 +36,11 @@ Per task in plan §4; a TRACKING row is `done` only with a commit SHA **and** ob
 ## 7. Resuming, recovery, and corrections
 Resume at the first unchecked `TODO.md` box. Drift: `gss feature audit --feature grok-cli --json` then `--repair`. If the spike contradicts the plan, amend plan + spec in the same commit and log it in TRACKING §5.
 
-## 8. Kickoff prompt (always CURRENT)
+## 8. Kickoff prompt (always CURRENT — history lives in git)
 ```
-Resume objective grok-cli. Read docs/mbo/plans/grok-cli/{IMPLEMENTATION,TRACKING,TODO}.md,
-then execute the first unchecked TODO box, starting with Task 1 (spike on a real host:
-install grok, capture spec §7 items as evidence/spike fixtures). TDD, evidence-backed,
-confirm before any git add/commit/push, never run install.sh from a worktree.
+Resume objective grok-cli at Task 13 (live matrix + closeout). Tasks 1-12 are committed; read
+docs/mbo/plans/grok-cli/{IMPLEMENTATION,TRACKING,TODO}.md. First ask the user to run
+`grok login --device-code` on this host, then do the TODO "Task 13" boxes: real payload captures,
+real plugin-id syntax, permission-glob check, per-host evidence rows. Confirm before any
+git add/commit/push; never run install.sh from a worktree.
 ```

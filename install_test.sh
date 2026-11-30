@@ -248,4 +248,40 @@ done
 assert_eq "${NON_EXEC% }" "" \
     "every directly-invoked helper in install.sh is executable"
 
+# === 3. Grok Build wiring ===
+# Two flags, like herdr: install.tools.grok = the binary (a downloaded CLI -> the
+# cached DEPS layer), install.ai.grok = configuration (repo content -> CONFIG layer).
+assert_grep "grok installer is invoked" 'opt/scripts/system/grok_install\.sh' "$INSTALL"
+assert_grep "grok config provisioner is invoked" 'opt/scripts/system/install_grok_skills\.sh' "$INSTALL"
+# OPT-IN (default off): fail-closed gff_opt_in, never the fail-open gff_on.
+assert_eq "$(grep -c 'gff_opt_in install\.tools\.grok' "$INSTALL")" "1" "install.tools.grok gates the binary install (opt-in)"
+assert_eq "$(grep -c 'gff_opt_in install\.ai\.grok' "$INSTALL")" "1" "install.ai.grok gates the configuration (opt-in)"
+assert_grep_negative "no fail-open gff_on gate on the grok flags (they default off)" 'gff_on install\.(tools|ai)\.grok' "$INSTALL"
+assert_grep "install.tools.grok prints an opt-in skip message" 'SKIP \(gff: install\.tools\.grok is opt-in and not enabled' "$INSTALL"
+assert_grep "install.ai.grok prints an opt-in skip message" 'SKIP \(gff: install\.ai\.grok is opt-in and not enabled' "$INSTALL"
+assert_grep "binary key is in the deps-phase list (downloaded CLI)" '^_IP_DEPS_FLAGS=.*INSTALL_TOOLS_GROK' "$INSTALL"
+assert_grep_negative "binary key is not also in the config-phase list (a key in both runs twice)" '^_IP_CONFIG_FLAGS=.*INSTALL_TOOLS_GROK' "$INSTALL"
+assert_grep "config key is in the config-phase list (repo content)" '^_IP_CONFIG_FLAGS=.*INSTALL_AI_GROK' "$INSTALL"
+assert_grep_negative "config key is not also in the deps-phase list" '^_IP_DEPS_FLAGS=.*INSTALL_AI_GROK' "$INSTALL"
+assert_grep "a failed grok install never aborts the bootstrap" 'grok_install\.sh" \|\| echo "WARNING' "$INSTALL"
+assert_grep "a failed grok config never aborts the bootstrap" 'install_grok_skills\.sh" \|\| echo "WARNING' "$INSTALL"
+assert_grep_negative "install.sh never pipes xAI's installer into a shell" 'x\.ai/cli/install\.sh[^"]*\|' "$INSTALL"
+# the forced-config merge needs yq: the provisioner must come after install.tools.yq
+YQ_LINE="$(grep -n 'gff_on install\.tools\.yq' "$INSTALL" | head -1 | cut -d: -f1)"
+CFG_LINE="$(grep -n 'install_grok_skills\.sh" ||' "$INSTALL" | head -1 | cut -d: -f1)"
+BIN_LINE="$(grep -n 'grok_install\.sh" ||' "$INSTALL" | head -1 | cut -d: -f1)"
+assert_eq "$([ -n "$YQ_LINE" ] && [ -n "$CFG_LINE" ] && [ "$YQ_LINE" -lt "$CFG_LINE" ] && echo after || echo before)" "after" \
+    "grok config provisioning runs after yq is installed"
+assert_eq "$([ -n "$BIN_LINE" ] && [ -n "$CFG_LINE" ] && [ "$BIN_LINE" -lt "$CFG_LINE" ] && echo after || echo before)" "after" \
+    "grok config provisioning runs after the grok binary install"
+# every flag the grok code reads exists in features.yaml: the three install-level
+# flags are OPT-IN (default off); the ai.grok.* sub-flags default on within them
+FEATS="${SELF_DIR}/.github/gff/features.yaml"
+for key in install.tools.grok install.ai.grok install.windows.grok; do
+    assert_eq "$(grep -A4 "path: ${key}\$" "$FEATS" | grep -c 'boolDefault: false')" "1" "flag ${key} exists and defaults OFF (opt-in)"
+done
+for key in ai.grok.hooks ai.grok.plugins ai.grok.statusline; do
+    assert_eq "$(grep -A4 "path: ${key}\$" "$FEATS" | grep -c 'boolDefault: true')" "1" "sub-flag ${key} exists and defaults on (inside install.ai.grok)"
+done
+
 _test_report

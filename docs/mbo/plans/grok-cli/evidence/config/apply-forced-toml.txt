@@ -1,0 +1,8 @@
+# evidence — 2026-11-30
+$ bash opt/scripts/system/apply-forced-toml_test.sh
+PASS=21 FAIL=0
+rc=0
+$ make lint-shell
+rc=0
+$ make lint-portability
+rc=0

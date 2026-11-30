@@ -1,0 +1,8 @@
+ok  	github.com/sfc-gh-eraigosa/dotfiles/sdk/gsl/cmd	2.118s	coverage: 83.2% of statements
+ok  	github.com/sfc-gh-eraigosa/dotfiles/sdk/gsl/internal/payload	0.010s	coverage: 93.4% of statements
+ok  	github.com/sfc-gh-eraigosa/dotfiles/sdk/gsl/internal/theme	0.016s	coverage: 84.8% of statements
+ok  	github.com/sfc-gh-eraigosa/dotfiles/sdk/gsl/internal/render	1.516s	coverage: 95.0% of statements
+go test rc=0
+go vet rc=0
+gofmt files needing format: 0
+go test -race: NOT RUN on this host (ThreadSanitizer: unsupported VMA range on the Pi 5 kernel); CI runs -race on amd64

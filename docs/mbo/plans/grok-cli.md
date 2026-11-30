@@ -9,7 +9,7 @@
 
 Provision xAI's Grok Build (`grok`) the way Claude and `agy` are provisioned: installer, config +
 forced subset, guard hooks via an adapter, shared skills, plugins/MCP, shell helpers, `gsl`, Windows
-deploy, all gff-flagged (default on). **Sequential single PR by default**; §6.1 gives the leaf cut if
+deploy, all gff-flagged (the three install-level flags are OPT-IN, default off — see spec §10). **Sequential single PR by default**; §6.1 gives the leaf cut if
 the operator chooses a breakout. Task 1 is a spike: the docs are silent on eight items the design
 depends on (spec §7), so no dependent task starts before its fixture exists.
 
@@ -29,7 +29,7 @@ depends on (spec §7), so no dependent task starts before its fixture exists.
 | `ai/grok/AGENTS.md` + `CLAUDE.md` → symlink | Agent docs | F11 |
 | `opt/scripts/system/sync-skills.sh` | add `~/.grok/skills` dest | F5 |
 | `ai/plugins.yaml`, `opt/scripts/system/sync-plugins.sh` (+test) | `grok:` rows + section | F6 |
-| `sdk/gsl/internal/payload/*`, `sdk/gsl/cmd/statusline.go` | grok payload adapter + fixtures | F8 |
+| `sdk/gsl/cmd/statusline.go` + tests, `internal/payload/testdata/grok_doc.json` | `GSL_TOOL=grok` host + doc-derived fixture | F8 |
 | `opt/Desktop/Apps/scripts/install-grok.ps1`, `setup-apps.ps1`/`apps.json` | native Windows | F10 |
 | `.github/gff/features.yaml` | flags (§3) | F9 |
 | `install.sh`, `install_test.sh` | call sites + skip messages | F1, F9 |
@@ -39,8 +39,8 @@ depends on (spec §7), so no dependent task starts before its fixture exists.
 
 ## 3. Interface contracts
 
-**gff flags** (all `boolDefault: true`; area `ai`/`install`):
-`install.ai.grok` — installer + config provisioning · `install.ai.grok-windows` — native Windows ·
+**gff flags** (all `boolDefault: true`; see spec §10 for why this differs from the first draft):
+`install.tools.grok` — the binary (deps phase) · `install.ai.grok` — configuration (config phase) · `install.windows.grok` — native Windows ·
 `ai.grok.hooks` — guard wiring · `ai.grok.plugins` — the grok section of sync-plugins ·
 `ai.grok.statusline` — gsl wiring. Existing `install.ai.skills`, `ai.plugin.<name>`, `ai.mcp.<server>`
 apply unchanged. Every `gff_on` has a `gff_skip_msg` else-branch (existing convention).
@@ -60,9 +60,8 @@ relative to the adapter's own dir (copied side by side into `~/.grok/hooks/`).
 `install_via_script`; `install_via_npm` (fallback); `resolve_canonical_grok`;
 `cleanup_conflicting_installs`. `main` only when executed directly (testable by sourcing).
 
-**gsl:** `payload.FromGrok(r io.Reader)` mapping `model.display_name`, `context_window.used_percentage`,
-`workspace.branch`, `cwd`/`workspace.current_dir` to the existing payload struct; engine selected by
-the shim passing `--engine grok` (precedent: agy's "antigravity" engine in `statusline.go`).
+**gsl:** no parser change — grok's payload already decodes with the Claude struct. `deriveToolCtx` honours `GSL_TOOL=grok`
+(exported by `ai/grok/statusline-command.sh`) first; grok gets no Claude usage link and never reads `~/.claude/settings.json`.
 
 ## 4. TDD build order
 

@@ -1,0 +1,25 @@
+# evidence — 2026-11-30
+$ bash install_test.sh
+PASS=55 FAIL=0
+rc=0
+$ bash opt/scripts/system/sync-skills_test.sh
+PASS=15 FAIL=0
+rc=0
+$ bash opt/scripts/system/sync-plugins_test.sh
+PASS=92 FAIL=0
+rc=0
+$ bash ai/grok/scripts/sanity_check_test.sh
+PASS=18 FAIL=0
+rc=0
+$ bash opt/Desktop/Apps/scripts/install-grok_test.sh
+PASS=33 FAIL=0
+rc=0
+$ gff lint
+rc=0
+$ make lint-shell
+rc=0
+$ make lint-portability
+rc=0
+$ make shell-test (whole repo)
+shell-test: 87 passed, 0 failed
+shell-test rc=0

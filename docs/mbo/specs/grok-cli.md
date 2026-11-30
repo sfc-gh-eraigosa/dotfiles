@@ -11,7 +11,7 @@
 shape as Claude Code and Antigravity (`agy`): one `install.sh` run installs the binary, wires the
 safety/privacy guards, shared skills, plugins and MCP servers, the shell helpers and the `gsl`
 status line, on **every platform we run**: Raspberry Pi, NVIDIA Jetson, DGX Spark (all aarch64
-Linux), macOS, WSL2 and native Windows. Every part is behind a **gff flag, on by default**.
+Linux), macOS, WSL2 and native Windows. Every part is behind a **gff flag** (the three install-level flags are opt-in, default off — see §10).
 
 ## 2. Use cases
 
@@ -141,3 +141,32 @@ Every block is flag-gated (`gff set install.ai.grok false`). Nothing is uninstal
 binary's uninstall steps are spike item 1 (the docs name none) and will be recorded in `ai/grok/AGENTS.md`. Config
 changes are `.bak`-backed once; deployed copies under `~/.grok/` are overwritten on re-run, so
 revert = revert the repo commit and re-run `install.sh` from the main checkout.
+
+## 10. Amendments after the Task 1 spike and build (2026-11-30)
+
+Reality, observed on a real grok 1.0.92 (aarch64) and from the user guide it ships
+(`plans/grok-cli/evidence/spike/FINDINGS.md`), changed these decisions:
+
+| Was | Now | Why |
+| :-- | :-- | :-- |
+| One flag `install.ai.grok` for binary + config | **`install.tools.grok`** (binary, deps phase) + **`install.ai.grok`** (config, config phase) | `docker/AGENTS.md` three-tier rule: a downloaded CLI is a cached deps-layer step; repo-content is config. Precedent: `install.tools.herdr` / `-integrations`. |
+| `install.ai.grok-windows` | **`install.windows.grok`** | The WSLENV bridge only exports `GFF_INSTALL_WINDOWS_*`; the old name would never reach PowerShell. |
+| `curl … \| bash` of xAI's installer | download to a file, run with **`SHELL=/bin/false`** | The installer appends to `~/.zshrc`/`~/.bashrc` **through symlinks into this checkout**. No checksum exists upstream. |
+| Forced subset via `requirements.toml` | merged into `config.toml` with `yq` (`apply-forced-toml.sh`) | An unsigned `requirements.toml` loads as the user's own, not enforced. |
+| gsl payload adapter | **no parser change**; explicit `GSL_TOOL=grok` from the shim | The payload already parses as Claude's; it has no self-identifying key, so host detection must be explicit. |
+| Health via `grok doctor` / subcommands | **`--version` only** | Every other grok subcommand refuses to run signed out. |
+| `grok_adapter.sh` possibly unnecessary | still needed (thin) | Grok sends snake_case aliases but its tool *names* differ (`run_terminal_command`, `search_replace`). |
+| Plugin/MCP via CLI only | plugin verbs need sign-in; **MCP on/off written to `disabled_mcp_servers`** | Works signed out; recorded so a flag turned back on undoes only our entries. |
+
+**Default OFF (operator decision, 2026-11-30):** `install.tools.grok`, `install.ai.grok` and
+`install.windows.grok` are `boolDefault: false`, gated with the fail-closed `gff_opt_in` / `Test-GffOptIn`
+(unset flag, missing `gff`, or any value but exactly `true` skips). The sync-skills `~/.grok/skills`
+link and the grok section of sync-plugins follow `install.ai.grok`; `ai.grok.*` sub-flags stay default
+on inside it. This supersedes the "every flag default on" goal in §1 and §4 F9: the feature ships
+dark, and the owner enables and tests it per host (`gff set install.ai.grok true`).
+
+Known gaps, stated rather than hidden: native-Windows config (only the binary is installed there);
+the Windows script is **unexecuted** (no PowerShell on the build host); the gsl fixture is
+**doc-derived, not a live capture**; `name@marketplace` plugin ids and `search_replace` input keys
+are unconfirmed until a signed-in run. The `gsl` `mcp` segment still reads `claude mcp list`.
+

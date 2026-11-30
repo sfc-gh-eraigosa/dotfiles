@@ -1,0 +1,8 @@
+# Task 2 evidence — 2026-11-30
+$ gff lint
+rc=0
+install.ai.grok 1
+install.ai.grok-windows 1
+ai.grok.hooks 1
+ai.grok.plugins 1
+ai.grok.statusline 1

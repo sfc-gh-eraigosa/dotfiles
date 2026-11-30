@@ -1,0 +1,11 @@
+# evidence — 2026-11-30
+$ bash opt/scripts/system/apply-forced-toml_test.sh
+PASS=24 FAIL=0
+rc=0
+$ bash opt/scripts/system/install_grok_skills_test.sh
+PASS=46 FAIL=0
+rc=0
+$ make lint-shell
+rc=0
+$ make lint-portability
+rc=0
