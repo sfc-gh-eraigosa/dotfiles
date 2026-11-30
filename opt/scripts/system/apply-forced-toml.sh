@@ -41,7 +41,9 @@ if [ "$mode" = merge ]; then
     # Fragment without the doc-style top-level "_doc" table.
     fragclean="$(mktemp "${TMPDIR:-/tmp}/forced-frag.XXXXXX")"
     trap 'rm -f "$tmp" "$fragclean"' EXIT
-    yq -p toml -o toml 'del(._doc)' "$frag" > "$fragclean"
+    # Round-trip through JSON so the fragment's own comments are dropped: with
+    # them, yq's merge hands the HOST file the fragment's header comment.
+    yq -p toml -o json 'del(._doc)' "$frag" | yq -p json -o toml '.' > "$fragclean"
 
     # Host and fragment allow lists, unioned below (empty lists when absent).
     host_allow="$(yq -p toml -o json '.permission.allow // []' "$host" | jq -c '.')"

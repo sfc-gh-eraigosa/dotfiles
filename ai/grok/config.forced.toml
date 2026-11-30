@@ -1,0 +1,46 @@
+# FORCED (immutable) Grok Build config subset — permission policy.
+#
+# install_grok_skills.sh merges this over the host-owned ~/.grok/config.toml on
+# EVERY run via opt/scripts/system/apply-forced-toml.sh: permission.deny and
+# permission.ask are REPLACED from the repo; permission.allow is UNIONED (host
+# additions preserved); every other host key (auth, model, theme, [cli] …) is
+# preserved. Same policy as ai/claude/settings.forced.json — the destructive
+# patterns the PreToolUse guards deliberately leave to permission rules.
+#
+# Grok rules are `Tool(glob)`; evaluation is deny > ask > allow, and deny also
+# beats --always-approve. gss push/pr/sync are auto-approved at this layer but
+# stay gated by the safety_guard approval-token hook (which runs first), plus the
+# gss skill's mandatory confirmation — so they do not double-prompt.
+# Verify the glob semantics on a signed-in host (plan Task 13, LIVE-TODO).
+
+[permission]
+allow = [
+  "Bash(gss push*)",
+  "Bash(gss pr*)",
+  "Bash(gss sync*)",
+]
+deny = [
+  "Bash(rm -rf /)",
+  "Bash(rm -rf /*)",
+  "Bash(rm -rf ~)",
+  "Bash(rm -rf ~/*)",
+  "Bash(rm -rf $HOME)",
+  "Bash(rm -rf $HOME/*)",
+  "Bash(dd if=*)",
+  "Bash(mkfs*)",
+  "Bash(fdisk*)",
+  "Bash(parted*)",
+  "Bash(sfdisk*)",
+  "Bash(mkswap*)",
+  "Bash(init 0)",
+  "Bash(init 6)",
+]
+ask = [
+  "Bash(git push --force*)",
+  "Bash(git push -f*)",
+  "Bash(reboot*)",
+  "Bash(shutdown*)",
+  "Bash(poweroff*)",
+  "Bash(halt*)",
+  "Bash(sudo *)",
+]

@@ -68,6 +68,14 @@ printf '' > "$T/h2.toml"; bash "$APPLY" merge "$T/h2.toml" "$T/doc.toml"
 assert_eq "$(get "$T/h2.toml" '._doc // "absent"')" '"absent"' "[_doc] is ignored"
 assert_eq "$(get "$T/h2.toml" '.a.b')" '1' "the rest of the fragment applies"
 
+# --- a fragment's own comments never leak into the host file ---
+printf '# FRAGMENT HEADER must not leak\n[x]\ny = 1 # frag inline\n' > "$T/cfrag.toml"
+printf '# host header\n[z]\nw = 2\n' > "$T/ch.toml"
+bash "$APPLY" merge "$T/ch.toml" "$T/cfrag.toml"
+assert_grep_negative "fragment header comment not copied into host" 'FRAGMENT HEADER' "$T/ch.toml"
+assert_grep_negative "fragment inline comment not copied into host" 'frag inline' "$T/ch.toml"
+assert_grep "host header comment kept" '# host header' "$T/ch.toml"
+
 # --- unset removes only what matches ---
 cat > "$T/hookfrag.toml" <<'F'
 [compat.claude]
