@@ -135,7 +135,7 @@ sets:
       - path: install.runtime.fnm
         description: Runs the fnm install block.
         boolDefault: true
-      # --- ai (7) ---
+      # --- ai (9) ---
       - path: install.ai.skills
         description: Runs the sync-skills.sh block that links shared skills into both assistants.
         boolDefault: true
@@ -144,6 +144,12 @@ sets:
         boolDefault: true
       - path: install.ai.claude
         description: Runs the Claude Code blocks (install_claude_skills.sh and claude_install.sh).
+        boolDefault: true
+      - path: install.ai.grok
+        description: Runs the Grok Build blocks (grok_install.sh, which installs the `grok` CLI from xAI's installer with the shell-rc edit switched off, and install_grok_skills.sh, which provisions ~/.grok config, hooks, commands and the status line). Linux (Raspberry Pi, Jetson, DGX Spark), macOS and WSL. The native Windows install is install.ai.grok-windows.
+        boolDefault: true
+      - path: install.ai.grok-windows
+        description: Lets the Windows Desktop deploy install the native Windows `grok` (install-grok.ps1, from xAI's install.ps1). Windows host only; WSL gets the Linux install through install.ai.grok. false skips it.
         boolDefault: true
       - path: install.ai.google-cli
         description: Runs the google-cli-setup.sh block.
@@ -262,6 +268,15 @@ sets:
     # are unique across the manifest), all on. sync-plugins.sh acts on a false; see
     # docs/ai-plugins.md "Slimming a host".
     features:
+      - path: ai.grok.hooks
+        description: "Wires the shared safety/privacy guards into Grok Build on this host: copies grok_adapter.sh and the guards to ~/.grok/hooks/ and turns off grok's Claude-hook compatibility so a guard never runs twice. false removes only the files and the compat setting it wrote; the guards stay on for Claude and agy."
+        boolDefault: true
+      - path: ai.grok.plugins
+        description: "Lets sync-plugins install and enable the `grok:` rows of ai/plugins.yaml in Grok Build on this host (needs a signed-in grok; skipped with a note otherwise). false skips the grok section; nothing is uninstalled."
+        boolDefault: true
+      - path: ai.grok.statusline
+        description: "Points Grok Build's [ui.status_line] at the gsl shim (~/.grok/statusline.sh). false removes only the keys it wrote and leaves grok's builtin status line."
+        boolDefault: true
       - path: ai.connectors.claude-ai
         description: "The claude.ai connectors (Gmail, Drive, Calendar, Slack, …) in Claude Code on this host. false makes sync-plugins set disableClaudeAiConnectors: true in ~/.claude/settings.json; true removes it again if sync-plugins set it."
         boolDefault: true
