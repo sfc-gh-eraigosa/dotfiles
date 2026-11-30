@@ -102,4 +102,13 @@ assert_eq "$([ $rc -ne 0 ] && echo fail || echo ok)" "fail" "missing fragment ->
 bash "$APPLY" bogus "$T/host.toml" "$T/frag.toml" >/dev/null 2>&1; rc=$?
 assert_eq "$([ $rc -ne 0 ] && echo fail || echo ok)" "fail" "unknown mode -> non-zero"
 
+# --- unset prunes the tables it emptied, but never a host table that merely is empty-adjacent ---
+printf '[ui]\ntheme = "dark"\n[ui.status_line]\ntype = "command"\ncommand = "~/.grok/statusline.sh"\n[compat.claude]\nhooks = false\n[mine]\nx = 1\n' > "$T/p.toml"
+bash "$APPLY" unset "$T/p.toml" "$T/hookfrag.toml"
+assert_eq "$(get "$T/p.toml" '.ui.status_line // "pruned"')" '"pruned"' "unset prunes the emptied [ui.status_line]"
+assert_eq "$(get "$T/p.toml" '.compat // "pruned"')" '"pruned"' "unset prunes the emptied [compat] chain"
+assert_grep_negative "no bare [ui.status_line] header left" '^\[ui\.status_line\]' "$T/p.toml"
+assert_eq "$(get "$T/p.toml" '.ui.theme')" '"dark"' "…while [ui] keeps its own keys"
+assert_eq "$(get "$T/p.toml" '.mine.x')" '1' "…and unrelated tables survive"
+
 _test_report

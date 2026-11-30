@@ -84,7 +84,8 @@ run
 assert_eq "$(tget '.ui.theme')" '"solar"' "host ui.theme preserved"
 assert_eq "$(tget '.models.default')" '"grok-build"' "host models.default preserved"
 assert_eq "$(tj '.permission.allow | index("Bash(ls)") != null')" 'true' "host allow rule kept (unioned)"
-assert_eq "$(tj '.permission.allow | index("Bash(gss push*)") != null')" 'true' "forced allow rule added"
+assert_eq "$(tj '.permission.allow | index("Bash(gss push*)")')" 'null' "no forced allow: gss push/pr/sync stay prompted (their gate is a flag, not guaranteed)"
+assert_eq "$(tj '.permission.allow')" '["Bash(ls)"]' "the host's allow list is exactly what the host had"
 assert_file_exists "$H/.grok/config.toml.bak" ".bak created on first mutation"
 assert_grep "host comment preserved" '# my host config' "$H/.grok/config.toml"
 echo "sentinel" > "$H/.grok/config.toml.bak"; run
@@ -129,8 +130,35 @@ cleanup
 mk; mkdir -p "$H/bin"; for t in bash cat cp mkdir chmod sed find rm ls install dirname basename cmp mktemp mv tr grep; do p=$(command -v "$t") && ln -s "$p" "$H/bin/$t"; done
 PATH="$H/bin" bash "$SCRIPT" >"$H/run.log" 2>&1; rc=$?
 assert_eq "$rc" "0" "no yq: still exits 0"
-assert_in_subshell "no yq: warns" "grep -qi 'yq and jq are both required' '$H/run.log'"
+assert_in_subshell "no yq: warns" "grep -qi 'need jq and a mikefarah yq' '$H/run.log'"
 assert_eq "$(cat "$H/.grok/config.toml")" "$(printf '[cli]\ninstaller = "internal"')" "no yq: config.toml untouched"
+cleanup
+
+# === a yq that cannot do TOML (python yq / old mikefarah): warn, but the hooks, shim and aliases STILL install ===
+mk; mkdir -p "$H/bin"; for t in bash cat cp mkdir chmod sed find rm ls install dirname basename cmp mktemp mv tr grep jq awk; do p=$(command -v "$t") && ln -s "$p" "$H/bin/$t"; done
+printf '#!/bin/sh\nexit 1\n' > "$H/bin/yq"; chmod +x "$H/bin/yq"
+PATH="$H/bin" bash "$SCRIPT" >"$H/run.log" 2>&1; rc=$?
+assert_eq "$rc" "0" "yq without TOML: exits 0"
+assert_in_subshell "yq without TOML: warns" "grep -qi 'need jq and a mikefarah yq' '$H/run.log'"
+assert_file_exists "$H/.grok/hooks/guards.json" "yq without TOML: guards.json still written"
+assert_file_exists "$H/.grok/hooks/grok_adapter.sh" "yq without TOML: adapter still copied"
+assert_file_exists "$H/.grok/statusline.sh" "yq without TOML: shim still copied"
+cleanup
+
+# === a merge that FAILS midway warns and does not skip the safety wiring ===
+mk; mkdir -p "$H/bin"; for t in bash cat cp mkdir chmod sed find rm ls install dirname basename cmp mktemp mv tr grep jq awk; do p=$(command -v "$t") && ln -s "$p" "$H/bin/$t"; done
+cat > "$H/bin/yq" <<'S'
+#!/bin/sh
+# passes the capability probe (reads stdin), fails every real merge
+# the capability probe is `yq -p toml -o toml .` (5 args, stdin); every real merge passes a file
+if [ "$#" -eq 5 ]; then cat >/dev/null; exit 0; fi
+exit 1
+S
+chmod +x "$H/bin/yq"
+PATH="$H/bin" bash "$SCRIPT" >"$H/run.log" 2>&1; rc=$?
+assert_eq "$rc" "0" "a failing merge: exits 0"
+assert_in_subshell "a failing merge: names the failed step" "grep -q \"forced-config step 'merge config.forced.toml' failed\" '$H/run.log'"
+assert_file_exists "$H/.grok/hooks/guards.json" "a failing merge: guards.json still written"
 cleanup
 
 _test_report

@@ -14,7 +14,11 @@ type gff_on >/dev/null 2>&1 || gff_on() { return 0; }
 
 echo "Starting Grok Sanity Check..."
 
-# 1. CLI presence + health (xAI's layout first, then PATH)
+# 1. CLI presence + health (xAI's layout first, then PATH) — gff install.tools.grok
+if ! gff_on install.tools.grok; then
+    echo "SKIP: install.tools.grok=false"
+    GROK_VER="skipped"
+else
 echo "Verifying Grok CLI..."
 GROK_BIN="$(command -v grok 2>/dev/null || true)"
 [ -n "$GROK_BIN" ] || { [ -x "$GROK_HOME/bin/grok" ] && GROK_BIN="$GROK_HOME/bin/grok"; }
@@ -32,10 +36,19 @@ if ! printf '%s' "$GROK_VER" | grep -Eq '[0-9]+\.[0-9]+'; then
     exit 1
 fi
 echo "PASS: grok CLI present ($GROK_VER)"
+fi
+
+# Everything below is the CONFIGURATION (install.ai.grok): hooks, skills, commands,
+# status line, aliases. A host that turned it off has none of it, and that is not a failure.
+CONFIG="$GROK_HOME/config.toml"
+if ! gff_on install.ai.grok; then
+    echo "SKIP: install.ai.grok=false — configuration checks skipped"
+    echo "Grok Sanity Check complete."
+    exit 0
+fi
 
 # 2. config.toml carries the forced subset
 echo "Verifying $GROK_HOME/config.toml..."
-CONFIG="$GROK_HOME/config.toml"
 if ! command -v yq >/dev/null 2>&1; then
     echo "SKIP: yq not installed — config.toml not inspected"
 elif [ ! -f "$CONFIG" ]; then

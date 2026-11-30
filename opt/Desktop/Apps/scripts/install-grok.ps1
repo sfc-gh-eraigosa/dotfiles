@@ -88,22 +88,43 @@ function Test-VersionLess([string]$a, [string]$b) {
     return $false
 }
 
+# The user PATH exactly as stored: [Environment]::GetEnvironmentVariable would EXPAND
+# %VAR% entries, and writing that back would bake the expansion into the registry.
+function Get-RawUserPath {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+    if (-not $key) { return '' }
+    try {
+        return [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    } finally { $key.Close() }
+}
+
 function Test-UserPathHas([string]$Dir) {
-    $user = [Environment]::GetEnvironmentVariable('Path', 'User')
-    if (-not $user) { return $false }
+    $raw = Get-RawUserPath
+    if (-not $raw) { return $false }
     $want = $Dir.TrimEnd('\')
-    foreach ($e in ($user -split ';')) {
+    foreach ($e in ($raw -split ';')) {
+        if (-not $e) { continue }
+        # compare both the stored text and its expansion (an entry may be %USERPROFILE%\.grok\bin)
         if ($e.TrimEnd('\') -ieq $want) { return $true }
+        if ([Environment]::ExpandEnvironmentVariables($e).TrimEnd('\') -ieq $want) { return $true }
     }
     return $false
 }
 
-# USER scope only; appends, never rewrites other entries.
+# USER scope only; appends and leaves every other entry byte-for-byte as stored.
 function Add-UserPath([string]$Dir) {
     if (Test-UserPathHas $Dir) { return $false }
-    $user = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $new = if ([string]::IsNullOrEmpty($user)) { $Dir } else { $user.TrimEnd(';') + ';' + $Dir }
-    [Environment]::SetEnvironmentVariable('Path', $new, 'User')
+    $raw = Get-RawUserPath
+    $new = if ([string]::IsNullOrEmpty($raw)) { $Dir } else { $raw.TrimEnd(';') + ';' + $Dir }
+    if ($raw -match '%') {
+        # The value holds unexpanded %VAR% entries: write it back as REG_EXPAND_SZ so they
+        # keep following their variables. (No WM_SETTINGCHANGE broadcast on this path: a new
+        # terminal sees it after the next sign-in or an Explorer restart.)
+        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+        try { $key.SetValue('Path', $new, [Microsoft.Win32.RegistryValueKind]::ExpandString) } finally { $key.Close() }
+    } else {
+        [Environment]::SetEnvironmentVariable('Path', $new, 'User')   # also broadcasts the change
+    }
     $env:Path = $env:Path.TrimEnd(';') + ';' + $Dir     # this session too
     return $true
 }
@@ -166,7 +187,7 @@ if (-not $need) {
 
 # --- PATH (user scope) -----------------------------------------------------------
 if (Test-Path -LiteralPath $BinDir) {
-    if (Add-UserPath $BinDir) { Write-Host "  Added $BinDir to the user PATH (open a new terminal)." }
+    if (Add-UserPath $BinDir) { Write-Host "  Added $BinDir to the user PATH (open a new terminal; if grok is not found, sign out and in)." }
 }
 
 # --- verify ----------------------------------------------------------------------

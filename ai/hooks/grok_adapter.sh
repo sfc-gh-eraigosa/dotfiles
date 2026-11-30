@@ -32,7 +32,8 @@
 #
 # Tool-input keys for search_replace/write are not documented, so the file path
 # is read from the first of file_path/path/target_file/TargetFile and the new
-# text is every other string argument, joined (a superset, never a subset).
+# text is every other string anywhere in the input, nested arrays included (a
+# superset, never a subset). Relative paths are resolved against the call's cwd.
 #
 # Dependencies: jq, bash 3.2+
 
@@ -77,7 +78,7 @@ TRANSLATED="$(printf '%s' "$PAYLOAD" | jq -c '
   (.toolName // .tool_name // "") as $n |
   (.toolInput // .tool_input // {}) as $i |
   ([$i.file_path, $i.path, $i.target_file, $i.TargetFile] | map(select(type == "string" and . != "")) | .[0] // "") as $fp |
-  ([$i | to_entries[] | select(.key != "file_path" and .key != "path" and .key != "target_file" and .key != "TargetFile") | .value | strings] | join("\n")) as $text |
+  ([$i | to_entries[] | select(.key != "file_path" and .key != "path" and .key != "target_file" and .key != "TargetFile") | .value | .. | strings] | join("\n")) as $text |
   {truncated: (.toolInputTruncated // false),
    cwd: (.cwd // ""),
    call:
@@ -112,6 +113,10 @@ for guard in "${GUARDS[@]}"; do
         verdict deny "${REASON:-Blocked by $(basename "$guard")}"
     elif [ "$GUARD_EXIT" -eq 3 ] && [ -z "$ASK_REASON" ]; then
         ASK_REASON="${REASON:-$(basename "$guard") requests confirmation}"
+    elif [ "$GUARD_EXIT" -ne 0 ] && [ -z "$ASK_REASON" ]; then
+        # A guard that crashed (1, 127, killed...) has not judged anything: never
+        # fall through to allow.
+        ASK_REASON="$(basename "$guard") failed (exit $GUARD_EXIT) and could not judge this call${REASON:+: $REASON}"
     fi
 done
 [ -n "$ASK_REASON" ] && verdict ask "$ASK_REASON"
@@ -124,6 +129,23 @@ if [ "$TOOL" = "write_file" ] || [ "$TOOL" = "replace" ]; then
             "~"|"~/"*) FILE_PATH="${HOME}${FILE_PATH#\~}" ;;
         esac
         FILE_PATH="${FILE_PATH%/}"
+        # A relative path is relative to the call's cwd; then collapse "." and ".."
+        # lexically so ../.ssh/x and $HOME/proj/../.ssh/x are judged as what they are.
+        case "$FILE_PATH" in
+            /*) ;;
+            *) FILE_PATH="$(printf '%s' "$CALL" | jq -r '.cwd // empty')/$FILE_PATH" ;;
+        esac
+        FILE_PATH="$(printf '%s' "$FILE_PATH" | awk -F/ '{
+            n = 0
+            for (i = 1; i <= NF; i++) {
+                if ($i == "" || $i == ".") continue
+                if ($i == "..") { if (n > 0) n--; continue }
+                parts[++n] = $i
+            }
+            out = ""
+            for (i = 1; i <= n; i++) out = out "/" parts[i]
+            print (out == "" ? "/" : out)
+        }')"
         for sensitive_root in "$HOME/.ssh" "$HOME/.aws" "$HOME/.gnupg" "$HOME/.config/gss" "$HOME/.kube" "$HOME/.docker"; do
             if [ "$FILE_PATH" = "$sensitive_root" ] || case "$FILE_PATH" in "$sensitive_root"/*) true ;; *) false ;; esac; then
                 verdict ask "grok_adapter: $FILE_PATH is under the sensitive path $sensitive_root (credentials / security config) — confirm before writing; never copy key or token contents into the conversation, commits, or PRs"

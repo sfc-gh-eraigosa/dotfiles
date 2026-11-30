@@ -49,3 +49,8 @@ Skills AND commands load from `.grok/ .agents/ .claude/ .cursor/` at local, repo
 - headless login is `grok login --device-code` (web docs said `--device-auth`).
 - `agent` is a second name for the same binary; the installer creates it. We leave it alone and `grok-config doctor` ignores it.
 - Every subcommand except `--version`/`--help` needs sign-in → health checks use `--version` only; `grok-config doctor` reports "not signed in" as a notice, not a failure; sync-plugins' grok section skips when signed out.
+
+## 9. Added after the code review (2026-11-30)
+- **Permission rule class:** the guide's "Tool Names" section lists `Bash`, `Read`, `Edit`/`Write`, `Grep`/`Glob`, `MCPTool`, `WebFetch`, `WebSearch` as the recognized rule tools, so `Bash(...)` rules govern the shell tool (named `run_terminal_command` in hook payloads). Whole-command glob semantics are still unconfirmed live.
+- **No forced `allow`:** `gss push/pr/sync` are not pre-approved for grok, because their gate is a flag-dependent hook rather than a guaranteed one.
+

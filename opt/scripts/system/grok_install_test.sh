@@ -113,6 +113,14 @@ assert_in_subshell "pin: GROK_VERSION is passed to the installer" \
 assert_in_subshell "pin: an invalid GROK_VERSION is refused before any download" \
     "$mk_sandbox export GROK_VERSION='1.0; rm -rf /'; bash '$SCRIPT' >/dev/null 2>&1; rc=\$?; [ \$rc -ne 0 ] && [ ! -e \"\$H/curl.log\" ]"
 
+# --- a healthy grok that is NOT at the native path (the npm fallback) is judged, not re-installed every run ---
+assert_in_subshell "healthy grok elsewhere on PATH, current: installer is NOT re-run" \
+    "$mk_sandbox mkdir -p \"\$H/npmbin\"; printf '#!/bin/sh\necho \"grok 1.2.3 (npm)\"\n' > \"\$H/npmbin/grok\"; chmod +x \"\$H/npmbin/grok\"; export PATH=\"\$H/npmbin:\$PATH\" FAKE_LATEST=1.2.3; bash '$SCRIPT' >\"\$H/out.log\" 2>&1; rc=\$?; [ \$rc -eq 0 ] && [ ! -e \"\$H/installer.log\" ] && grep -q 'up to date' \"\$H/out.log\""
+assert_in_subshell "healthy grok elsewhere on PATH, outdated: installer runs once" \
+    "$mk_sandbox mkdir -p \"\$H/npmbin\"; printf '#!/bin/sh\necho \"grok 1.0.0 (npm)\"\n' > \"\$H/npmbin/grok\"; chmod +x \"\$H/npmbin/grok\"; export PATH=\"\$H/npmbin:\$PATH\" FAKE_LATEST=1.2.3; bash '$SCRIPT' >/dev/null 2>&1; [ -e \"\$H/installer.log\" ]"
+assert_in_subshell "a BROKEN grok elsewhere on PATH is not trusted: installer runs" \
+    "$mk_sandbox mkdir -p \"\$H/npmbin\"; : > \"\$H/npmbin/grok\"; chmod +x \"\$H/npmbin/grok\"; export PATH=\"\$H/npmbin:\$PATH\"; bash '$SCRIPT' >/dev/null 2>&1; [ -e \"\$H/installer.log\" ]"
+
 # --- main: failure modes ------------------------------------------------------
 assert_in_subshell "no curl: clear error, non-zero" \
     "$mk_sandbox rm -f \"\$B/curl\"; for t in dirname grep mktemp tr head sed awk cat rm mkdir chmod timeout bash; do p=\$(command -v \$t) && ln -s \"\$p\" \"\$B/\$t\"; done; export PATH=\"\$B\"; bash '$SCRIPT' >\"\$H/out.log\" 2>&1; rc=\$?; [ \$rc -ne 0 ] && grep -qi 'curl is required' \"\$H/out.log\""

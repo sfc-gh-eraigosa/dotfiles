@@ -48,27 +48,40 @@ if [ -L "$CONFIG" ]; then
 fi
 [ -f "$CONFIG" ] || : > "$CONFIG"
 
-if command -v yq >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+# The merge needs jq and a mikefarah yq that can read AND write TOML (apt's `yq` is
+# the python one; older mikefarah builds lack TOML). Probe the capability, not just
+# the name. A failed merge warns and moves on: it must never skip the hooks, shim and
+# aliases below, which are the repo's safety wiring.
+toml_merge_ok() {
+    command -v jq >/dev/null 2>&1 || return 1
+    command -v yq >/dev/null 2>&1 || return 1
+    printf 'a = 1\n' | yq -p toml -o toml '.' >/dev/null 2>&1
+}
+toml_step() { # toml_step <merge|unset> <fragment>
+    bash "$APPLY_TOML" "$1" "$CONFIG" "$BASE_DIR/ai/grok/$2" \
+        || echo "  WARNING: forced-config step '$1 $2' failed; config.toml left as it was" >&2
+}
+if toml_merge_ok; then
     echo "  Applying forced permission rules (deny/ask replaced, allow unioned)"
-    bash "$APPLY_TOML" merge "$CONFIG" "$BASE_DIR/ai/grok/config.forced.toml"
+    toml_step merge config.forced.toml
 
     if gff_on ai.grok.hooks; then
         echo "  Turning off grok's Claude-hook compatibility (guards are wired natively)"
-        bash "$APPLY_TOML" merge "$CONFIG" "$BASE_DIR/ai/grok/config.hooks.toml"
+        toml_step merge config.hooks.toml
     else
         gff_skip_msg ai.grok.hooks
-        bash "$APPLY_TOML" unset "$CONFIG" "$BASE_DIR/ai/grok/config.hooks.toml"
+        toml_step unset config.hooks.toml
     fi
 
     if gff_on ai.grok.statusline; then
         echo "  Pointing [ui.status_line] at the gsl shim"
-        bash "$APPLY_TOML" merge "$CONFIG" "$BASE_DIR/ai/grok/config.statusline.toml"
+        toml_step merge config.statusline.toml
     else
         gff_skip_msg ai.grok.statusline
-        bash "$APPLY_TOML" unset "$CONFIG" "$BASE_DIR/ai/grok/config.statusline.toml"
+        toml_step unset config.statusline.toml
     fi
 else
-    echo "  WARNING: yq and jq are both required to merge the forced config — config.toml left as is" >&2
+    echo "  WARNING: need jq and a mikefarah yq with TOML support to merge the forced config — config.toml left as is" >&2
 fi
 
 # --- Hooks: the shared guards, COPIED beside the adapter (the adapter resolves

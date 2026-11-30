@@ -82,4 +82,28 @@ ASK="$(mktemp -d)"; printf '#!/bin/sh\necho "please confirm" >&2\nexit 3\n' > "$
 assert_eq "$(shell_call 'ls' | bash "$ADAPTER" "$ASK/ask.sh" | jq -r .decision)" "ask" "guard exit 3 -> ask"
 rm -rf "$ASK"
 
+# === a guard that CRASHES has not judged anything: ask, never allow ===
+CR="$(mktemp -d)"
+printf '#!/bin/sh\necho "boom" >&2\nexit 1\n' > "$CR/crash.sh"; printf '#!/bin/sh\nexit 127\n' > "$CR/gone.sh"; chmod +x "$CR/crash.sh" "$CR/gone.sh"
+assert_eq "$(shell_call 'ls' | bash "$ADAPTER" "$CR/crash.sh" | jq -r .decision)" "ask" "guard exit 1 -> ask (not allow)"
+assert_eq "$(shell_call 'ls' | bash "$ADAPTER" "$CR/gone.sh" | jq -r .decision)" "ask" "guard exit 127 -> ask (not allow)"
+assert_in_subshell "the ask names the failing guard" \
+    "shell_call() { echo '{\"toolName\":\"run_terminal_command\",\"toolInput\":{\"command\":\"ls\"}}'; }; shell_call | bash '$ADAPTER' '$CR/crash.sh' | jq -r .reason | grep -q 'crash.sh failed (exit 1)'"
+assert_eq "$(shell_call 'rm -rf /home' | bash "$ADAPTER" "$CR/crash.sh" "$SELF_DIR/safety_guard.sh" | jq -r .decision)" "deny" "a later guard's deny still wins over an earlier crash"
+rm -rf "$CR"
+
+# === relative paths and .. are normalised before the sensitive-root check ===
+rel_call() { jq -cn --arg p "$1" --arg c "$2" '{toolName:"write",toolInput:{file_path:$p,content:"x"},cwd:$c,toolInputTruncated:false}'; }
+assert_eq "$(decide "$(rel_call '../.ssh/authorized_keys' "$HOME/proj")")" "ask" "relative ../.ssh/x from a cwd under HOME -> ask"
+assert_eq "$(decide "$(rel_call "$HOME/proj/../.ssh/x" '/tmp')")" "ask" "absolute path with .. into ~/.ssh -> ask"
+assert_eq "$(decide "$(rel_call '.ssh/config' "$HOME")")" "ask" "relative .ssh/config from HOME -> ask"
+assert_eq "$(decide "$(rel_call 'src/main.go' "$HOME/proj")")" "allow" "relative workspace path -> allow"
+assert_eq "$(decide "$(rel_call "$HOME/proj/./a/../b.txt" '/tmp')")" "allow" "a .. that stays in the workspace -> allow"
+
+# === nested strings (e.g. edits[]) reach the guards ===
+NS="$(mktemp -d)"; printf '#!/bin/sh\ncat > "$(dirname "$0")/seen.json"\nexit 0\n' > "$NS/seen.sh"; chmod +x "$NS/seen.sh"
+echo '{"toolName":"search_replace","toolInput":{"file_path":"/tmp/a.txt","edits":[{"old_string":"o1","new_string":"NESTED-ONE"},{"new_string":"NESTED-TWO"}]}}' | bash "$ADAPTER" "$NS/seen.sh" >/dev/null
+assert_in_subshell "strings inside edits[] reach the guards" "jq -r .tool_input.new_string '$NS/seen.json' | grep -q NESTED-ONE && jq -r .tool_input.new_string '$NS/seen.json' | grep -q NESTED-TWO"
+rm -rf "$NS"
+
 _test_report

@@ -60,4 +60,20 @@ assert_eq "$rc" "0" "hooks flag off: the hooks check is skipped, the rest still 
 assert_in_subshell "…with a SKIP line" "grep -q 'SKIP: ai.grok.hooks=false' '$H/out.log'"
 rm -rf "$H"
 
+mk; rm -rf "$H/.grok/bin" "$H/.grok/hooks" "$H/.grok/commands" "$H/.grok/skills" "$H/.grok/statusline.sh" "$H/.config"
+GFF_INSTALL_TOOLS_GROK=false GFF_INSTALL_AI_GROK=false run; rc=$?
+assert_eq "$rc" "0" "both flags off: nothing is checked, nothing fails"
+assert_in_subshell "…and says what it skipped" "grep -q 'install.tools.grok=false' '$H/out.log' && grep -q 'install.ai.grok=false' '$H/out.log'"
+rm -rf "$H"
+
+mk; rm -rf "$H/.grok/bin"
+GFF_INSTALL_TOOLS_GROK=false run; rc=$?
+assert_eq "$rc" "0" "binary flag off: a missing binary is skipped, configuration still verified"
+rm -rf "$H"
+
+mk; rm -rf "$H/.grok/hooks"
+GFF_INSTALL_TOOLS_GROK=false GFF_INSTALL_AI_GROK=true run; rc=$?
+assert_eq "$([ "$rc" -ne 0 ] && echo fail)" "fail" "binary flag off does not excuse missing configuration"
+rm -rf "$H"
+
 _test_report

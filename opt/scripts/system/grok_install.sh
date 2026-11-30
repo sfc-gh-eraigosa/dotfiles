@@ -143,7 +143,7 @@ grok_bin_path() {
 
 main() {
     set -u
-    local platform bin version cur latest need=""
+    local platform bin alt version cur latest need=""
     platform="$(detect_platform)"
     echo "Detected platform: $platform ($(uname -m))"
     case "$platform" in
@@ -158,6 +158,14 @@ main() {
     fi
 
     bin="$(grok_bin_path)"
+    # No native binary, but a healthy grok elsewhere on PATH (the npm fallback on a
+    # host whose native build will not run): judge THAT one. Otherwise every re-run
+    # sees "missing", re-downloads xAI's installer, fails the same way, and reinstalls
+    # the npm package again.
+    if [ ! -e "$bin" ] && [ ! -L "$bin" ]; then
+        alt="$(command -v grok 2>/dev/null || true)"
+        if [ -n "$alt" ] && grok_binary_healthy "$alt"; then bin="$alt"; fi
+    fi
     if [ ! -e "$bin" ] && [ ! -L "$bin" ]; then
         need="missing"
     elif ! grok_binary_healthy "$bin"; then

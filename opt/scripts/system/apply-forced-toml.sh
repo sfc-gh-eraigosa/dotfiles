@@ -75,6 +75,12 @@ else
             yq -p toml -o toml -i "del(.$p)" "$tmp"
         fi
     done
+    # Prune tables the deletes emptied ([ui.status_line], [compat.claude]): a bare
+    # header can fail a strict config parse and leaves clutter. Repeat so a parent
+    # emptied by its child's removal goes too.
+    for _ in 1 2 3; do
+        yq -p toml -o toml -i 'del(.. | select(tag == "!!map" and length == 0 and path | length > 0))' "$tmp" 2>/dev/null || break
+    done
     yq -p toml -o json '.' "$tmp" >/dev/null 2>&1 || die "unset produced invalid TOML; host left untouched"
     cat "$tmp" > "$host"
 fi
