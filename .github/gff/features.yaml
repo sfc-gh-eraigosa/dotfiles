@@ -135,7 +135,7 @@ sets:
       - path: install.runtime.fnm
         description: Runs the fnm install block.
         boolDefault: true
-      # --- ai (9) ---
+      # --- ai (8) ---
       - path: install.ai.skills
         description: Runs the sync-skills.sh block that links shared skills into both assistants.
         boolDefault: true
@@ -146,10 +146,7 @@ sets:
         description: Runs the Claude Code blocks (install_claude_skills.sh and claude_install.sh).
         boolDefault: true
       - path: install.ai.grok
-        description: Runs the Grok Build blocks (grok_install.sh, which installs the `grok` CLI from xAI's installer with the shell-rc edit switched off, and install_grok_skills.sh, which provisions ~/.grok config, hooks, commands and the status line). Linux (Raspberry Pi, Jetson, DGX Spark), macOS and WSL. The native Windows install is install.ai.grok-windows.
-        boolDefault: true
-      - path: install.ai.grok-windows
-        description: Lets the Windows Desktop deploy install the native Windows `grok` (install-grok.ps1, from xAI's install.ps1). Windows host only; WSL gets the Linux install through install.ai.grok. false skips it.
+        description: Runs the Grok Build blocks (grok_install.sh, which installs the `grok` CLI from xAI's installer with the shell-rc edit switched off, and install_grok_skills.sh, which provisions ~/.grok config, hooks, commands and the status line). Linux (Raspberry Pi, Jetson, DGX Spark), macOS and WSL. The native Windows install is install.windows.grok.
         boolDefault: true
       - path: install.ai.google-cli
         description: Runs the google-cli-setup.sh block.
@@ -239,6 +236,9 @@ sets:
         boolDefault: true
       - path: install.windows.sshd
         description: Gates the standalone setup-sshd.ps1 script on the Windows side.
+        boolDefault: true
+      - path: install.windows.grok
+        description: Lets the Windows Desktop deploy (setup-apps.ps1) install or update the native Windows Grok Build CLI with install-grok.ps1, which runs xAI's install.ps1 from a downloaded file and adds %USERPROFILE%\.grok\bin to the user PATH. User-level, no elevation. WSL gets the Linux install through install.ai.grok; native-Windows config (guards, status line) is not provisioned yet. false skips it.
         boolDefault: true
       - path: install.windows.wsl-network
         description: "How this Windows host exposes its WSL sshd to the LAN: off | nat (portproxy) | bridged | mirrored. Recorded from the existing setup, or asked once when sshd is first enabled."

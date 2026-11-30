@@ -477,6 +477,16 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
 }
 } else { Write-Host "SKIP (gff: install.windows.apps=false)" }
 
+# [5b/6] Grok Build CLI (native Windows; user-level, no elevation). WSL gets the
+# Linux binary from install.sh (install.ai.grok); this is the Windows host's own.
+if (Test-GffOn 'install.windows.grok') {
+    $grokScript = Join-Path $PSScriptRoot 'install-grok.ps1'
+    if (Test-Path $grokScript) {
+        Write-Host "`n=== [5b/6] Grok Build CLI ===" -ForegroundColor Cyan
+        try { & $grokScript } catch { Write-Host "Grok install failed (non-fatal): $_" -ForegroundColor Yellow }
+    }
+} else { Write-Host "SKIP (gff: install.windows.grok=false)" }
+
 # [6/6] Windows Terminal configuration
 if (Test-GffOn 'install.windows.terminal-themes') { Configure-Terminal }
 else { Write-Host "SKIP (gff: install.windows.terminal-themes=false)" }
