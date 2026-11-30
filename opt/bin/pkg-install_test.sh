@@ -223,6 +223,9 @@ for a in "$@"; do
     *) [ "$seen_install" = "1" ] && n=$((n + 1)) ;;
   esac
 done
+# FAKE_APT_HOOK_ERR=1: the 20packagekit hook's noise on a host with packagekit masked
+[ "${FAKE_APT_HOOK_ERR:-0}" = "1" ] && [ "$1" = update ] && echo "Error: GDBus.Error:org.freedesktop.systemd1.UnitMasked: Unit packagekit.service is masked." >&2
+[ "${FAKE_APT_UPDATE_FAIL:-0}" = "1" ] && [ "$1" = update ] && { echo "E: could not resolve archive" >&2; exit 100; }
 [ "${FAKE_APT_GROUP_FAIL:-0}" = "1" ] && [ "$n" -gt 1 ] && exit 100
 exit 0
 EOF
@@ -309,5 +312,14 @@ _apt_run FAKE_UID=0 FAKE_INSTALLED="" FAKE_SUDO_CACHED=0
 assert_eq "$APT_RC" "0" "root: exits 0"
 assert_eq "$(_apt_log_count '^sudo')" "0" "root: never calls sudo"
 assert_eq "$(_apt_log_count '^apt-get .*install')" "1" "root: installs the package list directly"
+
+# 8f. The masked-packagekit hook line is dropped; a real update failure is not.
+_apt_run FAKE_INSTALLED="" FAKE_SUDO_CACHED=1 FAKE_APT_HOOK_ERR=1
+case "$APT_OUT" in *UnitMasked*) r=1 ;; *) r=0 ;; esac
+assert_eq "$r" "0" "masked packagekit: the hook's UnitMasked line is not shown"
+assert_eq "$(printf '%s\n' "$APT_OUT" | grep -c WARNING)" "0" "masked packagekit: no WARNING"
+_apt_run FAKE_INSTALLED="" FAKE_SUDO_CACHED=1 FAKE_APT_UPDATE_FAIL=1
+case "$APT_OUT" in *"could not resolve archive"*"apt-get update failed"*) r=0 ;; *) r=1 ;; esac
+assert_eq "$r" "0" "update failure: apt's own error and the WARNING both still show"
 
 _test_report

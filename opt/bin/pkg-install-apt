@@ -98,7 +98,15 @@ fi
 # universe component index, which is where corkscrew / jc live — without this
 # they'd be reported "Unable to locate package".
 echo "Updating apt package lists..."
-as_root apt-get update -qq || echo "WARNING: apt-get update failed; installs may be incomplete."
+# apt runs Ubuntu's 20packagekit hook after a good update; on a host where
+# packagekit.service is masked on purpose (a Jetson) the hook's gdbus call
+# prints one `UnitMasked` error line and apt still succeeds. That one line is
+# dropped; every other stderr line, and a real failure, still show.
+apt_err=$(mktemp)
+if as_root apt-get update -qq 2>"$apt_err"; then apt_ok=1; else apt_ok=0; fi
+grep -v 'GDBus.Error:org.freedesktop.systemd1.UnitMasked: Unit packagekit.service is masked' "$apt_err" >&2 || true
+rm -f "$apt_err"
+[ "$apt_ok" = 1 ] || echo "WARNING: apt-get update failed; installs may be incomplete."
 
 echo "Installing ${#PKGS[@]} core packages via apt..."
 # apt-get install is all-or-nothing within one invocation: a single bad name

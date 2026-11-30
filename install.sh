@@ -660,6 +660,16 @@ if command -v goenv &> /dev/null; then
   # install needs only goenv/bin on PATH, which is set just above.
   # The Go pin is the `go` row of opt/profiles/versions.tsv (@.go-version), so
   # gff pins.track.mode=latest can float it; .go-version stays the fallback.
+  # goenv 2.x calls `goenv global <v>` legacy and says so on stderr, which fleet
+  # counts as a warning on every host; `goenv use <v> --global` is its spelling.
+  # An older goenv has no `use`, so fall back to the old verb there.
+  goenv_set_global() {
+    if goenv commands 2>/dev/null | grep -qx use; then
+      goenv use "$1" --global
+    else
+      goenv global "$1"
+    fi
+  }
   PINNED_GO_VERSION=""
   if [ -f "${BASE_DIR}/.go-version" ]; then
     PINNED_GO_VERSION=$(tr -d '[:space:]' < "${BASE_DIR}/.go-version")
@@ -674,7 +684,7 @@ if command -v goenv &> /dev/null; then
     # goenv reports its download progress on stderr; fleet counts every stderr
     # line as a warning, so route it to stdout. A failure still exits non-zero.
     goenv install -s "${PINNED_GO_VERSION}" 2>&1
-    goenv global "${PINNED_GO_VERSION}"
+    goenv_set_global "${PINNED_GO_VERSION}"
   else
     if [ "${PINNED_GO_VERSION}" = "latest" ]; then
       echo "pins.track.mode=latest: installing the latest goenv-known Go."
@@ -684,7 +694,7 @@ if command -v goenv &> /dev/null; then
     goenv install -s latest 2>&1
     LATEST_INSTALLED=$(goenv versions --bare | tail -1)
     if [ -n "$LATEST_INSTALLED" ]; then
-      goenv global "$LATEST_INSTALLED"
+      goenv_set_global "$LATEST_INSTALLED"
     fi
   fi
   # Pass the shell to `goenv init` EXPLICITLY. Bare `goenv init -` infers the
