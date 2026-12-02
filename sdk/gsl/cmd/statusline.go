@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/gsl/internal/config"
@@ -45,6 +46,9 @@ var mcpSpawn = mcp.SpawnRefresh
 // environment, for use with theme.Resolve.
 //
 // Rules (in priority order):
+//  0. Explicit GSL_TOOL=grok (case/space-insensitive). Grok Build's payload has
+//     no self-identifying key and overlaps Claude's, so its shim says which
+//     host it is. Only "grok" is recognised; any other value is ignored.
 //  1. In-band `product` key: agy sends "product": "antigravity" in EVERY
 //     payload, so it is authoritative and is checked FIRST.
 //  2. If the payload is otherwise populated (Cwd, Model, ContextWindow, or
@@ -68,6 +72,10 @@ var mcpSpawn = mcp.SpawnRefresh
 // or a dark line — no matter what their Antigravity settings said. The env-var
 // heuristic below never rescued it, because the payload check ran first.
 func deriveToolCtx(p payload.Payload, env func(string) string) string {
+	// 0. Explicit host, set by the grok shim (~/.grok/statusline.sh).
+	if strings.EqualFold(strings.TrimSpace(env("GSL_TOOL")), "grok") {
+		return "grok"
+	}
 	// 1. In-band product key — the only reliable discriminator, and the one agy
 	//    actually sends on every render.
 	if p.IsAntigravity() {
@@ -92,11 +100,17 @@ func deriveToolCtx(p payload.Payload, env func(string) string) string {
 // slow or absent gff simply leaves every link family on.
 const linkFlagsBudget = 100 * time.Millisecond
 
+// noUsagePage reports whether the host has no usage page gsl knows to link:
+// Antigravity and Grok Build. Claude's default usage URL would be wrong for them.
+func noUsagePage(toolCtx string, p payload.Payload) bool {
+	return toolCtx == "grok" || p.IsAntigravity()
+}
+
 // buildLinks folds the config mode and the gff flags into the effective link
 // policy. "off" and gsl.links.enabled=false both disable every family; each
 // family flag disables its own. Antigravity has no known usage page, so it gets
 // no usage link unless the ai segment's usage_url option supplies one.
-func buildLinks(mode string, lf flags.Links, remoteURL string, antigravity bool) render.Links {
+func buildLinks(mode string, lf flags.Links, remoteURL string, noUsage bool) render.Links {
 	on := mode != config.LinksOff && lf.Enabled
 	l := render.Links{
 		Repo:    on && lf.Repo,
@@ -106,7 +120,7 @@ func buildLinks(mode string, lf flags.Links, remoteURL string, antigravity bool)
 		RepoURL: remoteURL,
 		TimeURL: render.DefaultTimeURL,
 	}
-	if !antigravity {
+	if !noUsage {
 		l.UsageURL = render.DefaultClaudeUsageURL
 	}
 	return l
@@ -256,7 +270,8 @@ func prepare(ctx context.Context, cfg config.Config, p payload.Payload, cwdHint 
 	linkFlags := <-flagCh
 	prInfo := <-prCh
 
-	st, err := styleFor(cfg, deriveToolCtx(p, os.Getenv))
+	toolCtx := deriveToolCtx(p, os.Getenv)
+	st, err := styleFor(cfg, toolCtx)
 	if err != nil {
 		return render.Deps{}, style.Style{}, err
 	}
@@ -271,7 +286,7 @@ func prepare(ctx context.Context, cfg config.Config, p payload.Payload, cwdHint 
 		GH:           ghRunner,
 		MCPOpts:      mcp.Options{},
 		Clock:        time.Now,
-		Links:        buildLinks(cfg.EffectiveLinks(), linkFlags, remoteURL, p.IsAntigravity()),
+		Links:        buildLinks(cfg.EffectiveLinks(), linkFlags, remoteURL, noUsagePage(toolCtx, p)),
 		PR:           prInfo,
 		SectionOff:   linkFlags.SectionOff(),
 	}

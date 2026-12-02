@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit|run_terminal_command|search_replace|write|hashline_edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "__HOME__/.grok/hooks/grok_adapter.sh safety_guard.sh privacy_guard.sh",
+            "timeout": 10,
+            "failClosed": true
+          }
+        ]
+      }
+    ]
+  }
+}

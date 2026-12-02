@@ -1,6 +1,6 @@
 # AI Assistant Plugins & Extensions
 
-This repository provides a **unified, declarative framework** for managing the capabilities of your AI assistants. By using a single source of truth, we ensure that both **Claude Code** and **Antigravity CLI** (`agy`) have the tools they need to be effective while staying reproducible across different machines.
+This repository provides a **unified, declarative framework** for managing the capabilities of your AI assistants. By using a single source of truth, we ensure that **Claude Code**, **Antigravity CLI** (`agy`) and **Grok Build** (`grok`) have the tools they need to be effective while staying reproducible across different machines.
 
 - **Manifest**: [`ai/plugins.yaml`](../ai/plugins.yaml)
 - **Infrastructure Hub**: [`ai/AGENTS.md`](../ai/AGENTS.md)
@@ -29,6 +29,22 @@ Plugins are installed from Anthropic's official marketplace (`claude-plugins-off
 ### Antigravity CLI
 Plugins are git-source based, installed via `agy plugin install <source>`. Legacy Gemini CLI extension repositories (e.g., the `gemini-cli-extensions` organization) remain valid sources.
 - **Manage**: `agy plugin list` / `install` / `enable`; `agy plugin import gemini|claude` imports a legacy setup.
+
+### Grok Build (`grok`) — opt-in
+Off by default. Enable per host with `gff set install.ai.grok true` (and `install.tools.grok true` for the binary); until then `sync-plugins` skips the whole grok section with a note.
+
+Grok reads **Claude marketplaces** (`.claude-plugin/` indexes), so each non-synced plugin row carries a
+`grok: { plugin: <id> }` block next to its `claude:` block and both marketplaces carry a `grok:` source.
+`sync-plugins` runs `grok plugin marketplace add`, then per row `install <id> --trust` (without `--trust`
+grok stops at a trust prompt), `enable`, `update`. Account-synced rows (`<name>@synced`) are Claude-only.
+- **Needs a signed-in grok.** Every `grok plugin ...` verb refuses to run signed out, so sync-plugins skips
+  the install pass with a note until `grok login` (headless: `grok login --device-code`) and the next run installs.
+- **Flags** are the same ones as for Claude: `ai.plugin.<name>=false` runs `grok plugin disable`; `ai.mcp.<server>=false`
+  adds the server to `disabled_mcp_servers` in `~/.grok/config.toml` (works signed out; recorded in
+  `grok-mcp-flags.json` so a flag turned back on removes only what sync-plugins added); `ai.grok.plugins=false` skips
+  the whole grok section.
+- **Manage**: `grok plugin list` / `install` / `enable` / `disable` / `update`; `grok mcp list|doctor|enable|disable`.
+- Unverified until a signed-in run (plan task 13): that the `name@marketplace` id syntax is what `grok plugin install` takes.
 
 ---
 

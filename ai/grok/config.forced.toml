@@ -1,0 +1,48 @@
+# FORCED (immutable) Grok Build config subset — permission policy.
+#
+# install_grok_skills.sh merges this over the host-owned ~/.grok/config.toml on
+# EVERY run via opt/scripts/system/apply-forced-toml.sh: permission.deny and
+# permission.ask are REPLACED from the repo; permission.allow is UNIONED (host
+# additions preserved); every other host key (auth, model, theme, [cli] …) is
+# preserved. Same policy as ai/claude/settings.forced.json — the destructive
+# patterns the PreToolUse guards deliberately leave to permission rules.
+#
+# Grok rules are `Tool(glob)`. `Bash` is the DOCUMENTED rule class for grok's shell
+# tool (user guide 22-permissions-and-safety.md "Tool Names": Bash, Read, Edit/Write,
+# Grep/Glob, MCPTool, WebFetch, WebSearch) — the tool itself is `run_terminal_command`
+# in hook payloads, which is why the hook matcher lists both. Evaluation is
+# deny > ask > allow, and deny also beats --always-approve. The glob semantics for
+# whole-command patterns are not yet confirmed live (plan Task 13).
+#
+# NO forced `allow`: Claude pre-approves gss push/pr/sync here because its approval-token
+# hook is guaranteed wired. For grok that gate is a flag (ai.grok.hooks) and an adapter
+# that must load, so pre-approving would leave push/PR/sync unprompted whenever either is
+# off. Without the allow, grok prompts (matching the "confirmation is mandatory" rule); the
+# cost is one extra prompt. Host allow rules are still preserved by the merge.
+
+[permission]
+deny = [
+  "Bash(rm -rf /)",
+  "Bash(rm -rf /*)",
+  "Bash(rm -rf ~)",
+  "Bash(rm -rf ~/*)",
+  "Bash(rm -rf $HOME)",
+  "Bash(rm -rf $HOME/*)",
+  "Bash(dd if=*)",
+  "Bash(mkfs*)",
+  "Bash(fdisk*)",
+  "Bash(parted*)",
+  "Bash(sfdisk*)",
+  "Bash(mkswap*)",
+  "Bash(init 0)",
+  "Bash(init 6)",
+]
+ask = [
+  "Bash(git push --force*)",
+  "Bash(git push -f*)",
+  "Bash(reboot*)",
+  "Bash(shutdown*)",
+  "Bash(poweroff*)",
+  "Bash(halt*)",
+  "Bash(sudo *)",
+]

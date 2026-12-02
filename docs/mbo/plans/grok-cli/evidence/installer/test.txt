@@ -1,0 +1,34 @@
+# Task 3 evidence — 2026-11-30
+$ bash opt/scripts/system/grok_install_test.sh
+PASS: script is sourceable (BASH_SOURCE guard)
+PASS: runs xAI's installer with the rc-file edit switched off
+PASS: never pipes curl straight into a shell
+PASS: sourcing loads functions without installing
+PASS: healthy: prints a dotted version
+PASS: unhealthy: 0-byte executable (truncated install)
+PASS: unhealthy: exits 0 but prints no version
+PASS: unhealthy: dangling symlink
+PASS: unhealthy: missing file
+PASS: platform: Darwin -> macos
+PASS: platform: Linux (no microsoft in /proc/version) -> linux
+PASS: platform: Linux with microsoft in /proc/version -> wsl
+PASS: platform: anything else -> unknown
+PASS: installed_version parses 'grok X.Y.Z (hash)'
+PASS: version_lt: 1.0.9 < 1.0.92, 1.0.92 !< 1.0.92, 1.1.0 !< 1.0.92
+PASS: latest_version rejects a non-version body
+PASS: fresh install (pi/jetson/spark): runs installer with SHELL=/bin/false, ends healthy
+PASS: fresh install (linux-x86): runs installer with SHELL=/bin/false, ends healthy
+PASS: fresh install (macos-arm): runs installer with SHELL=/bin/false, ends healthy
+PASS: fresh install (macos-intel): runs installer with SHELL=/bin/false, ends healthy
+PASS: unsupported platform exits non-zero without downloading
+PASS: up to date: does not re-run the installer
+PASS: outdated: re-runs the installer
+PASS: truncated (0-byte) binary: forces a reinstall
+PASS: pin: GROK_VERSION is passed to the installer
+PASS: pin: an invalid GROK_VERSION is refused before any download
+PASS: no curl: clear error, non-zero
+PASS: installer yields a broken binary and no npm: errors out (never claims success)
+PASS: never edits ~/.zshrc or ~/.bashrc
+PASS=29 FAIL=0
+$ make lint-shell  -> rc=0
+$ make lint-portability -> rc=0 (Tier1 0, Tier2 0)

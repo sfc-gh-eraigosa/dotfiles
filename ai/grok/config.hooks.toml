@@ -1,0 +1,11 @@
+# Fragment applied when gff flag ai.grok.hooks is on (default).
+#
+# Grok loads ~/.claude/settings.json hooks by default ("Claude Code
+# compatibility"). The guards are wired natively in ~/.grok/hooks/guards.json,
+# so the compat copy is switched off — otherwise a host that also has Claude
+# runs every guard twice (different command paths are different handlers, so
+# grok does not dedupe them). Spike evidence: FINDINGS.md §3.
+# Removed again, only if still `false`, when the flag is turned off.
+
+[compat.claude]
+hooks = false

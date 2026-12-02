@@ -78,7 +78,8 @@
 #   HERDR_VERSION       release to install (default: latest from the manifest)
 #   HERDR_INSTALL_DIR   target dir (default: ~/opt/bin)
 #   HERDR_FORCE=1       reinstall even when the wanted version is already present
-#   HERDR_INTEGRATIONS  space-separated integration ids (default: claude antigravity-cli)
+#   HERDR_INTEGRATIONS  space-separated integration ids
+#                       (default: claude antigravity-cli grok)
 #   HERDR_CONFIG_DIR    herdr config dir (default: ${XDG_CONFIG_HOME:-~/.config}/herdr)
 #   HERDR_CONFIG_TEMPLATE  template to render (default: ai/herdr/config.toml in this repo)
 #   HERDR_THEME_DARK    dark theme / no-report fallback (default: solarized)
@@ -102,7 +103,7 @@ MODE="${1:-install}"
 HERDR_VERSION="${HERDR_VERSION:-latest}"
 INSTALL_DIR="${HERDR_INSTALL_DIR:-${HOME}/opt/bin}"
 REMOTE_LINK="${HERDR_REMOTE_LINK:-${HOME}/.local/bin/herdr}"
-HERDR_INTEGRATIONS="${HERDR_INTEGRATIONS:-claude antigravity-cli}"
+HERDR_INTEGRATIONS="${HERDR_INTEGRATIONS:-claude antigravity-cli grok}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 CONFIG_DIR="${HERDR_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME}/.config}/herdr}"

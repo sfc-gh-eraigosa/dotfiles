@@ -1,0 +1,31 @@
+# Task 4 evidence — 2026-11-30
+PASS: run_terminal_command echo -> allow
+PASS: run_terminal_command ls -> allow
+PASS: rm -rf / -> deny (safety_guard)
+PASS: mkfs -> deny
+PASS: plain git push is not the adapter's call -> allow
+PASS: deny carries a reason
+PASS: camelCase only -> deny
+PASS: snake_case only -> allow
+PASS: missing guard -> ask
+PASS: no guard arg -> ask
+PASS: unparseable payload -> ask
+PASS: truncated shell input -> ask
+PASS: truncated but unguarded tool -> allow
+PASS: search_replace under ~/.ssh -> ask
+PASS: write under ~/.aws (tilde) -> ask
+PASS: hashline_edit under ~/.config/gss -> ask
+PASS: search_replace under ~/.kube -> ask
+PASS: search_replace in a workspace path -> allow
+PASS: ask reason names the sensitive root
+PASS: read_file -> allow
+PASS: web_search -> allow
+PASS: guard runs exactly once per tool call
+PASS: guard sees the translated tool_name
+PASS: guard sees tool_input.command
+PASS: search_replace is translated to replace
+PASS: file_path carried through
+PASS: guard exit 3 -> ask
+PASS=27 FAIL=0
+make lint-shell rc=0
+make lint-portability rc=0

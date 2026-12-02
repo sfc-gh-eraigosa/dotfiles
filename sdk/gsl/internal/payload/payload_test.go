@@ -283,3 +283,32 @@ func TestParse_ModelID(t *testing.T) {
 		t.Fatalf("Model = %+v, want ID claude-fable-5-1", p.Model)
 	}
 }
+
+// TestParse_GrokDoc parses the documented Grok Build status-line payload
+// (testdata/grok_doc.json — doc-derived, NOT a live capture; see
+// cmd/grok_toolctx_test.go for provenance). It must decode with the Claude
+// struct unchanged: grok follows the Claude status-line convention.
+func TestParse_GrokDoc(t *testing.T) {
+	p, err := payload.Parse(readFixture(t, "grok_doc.json"))
+	if err != nil {
+		t.Fatalf("Parse(grok_doc.json): %v", err)
+	}
+	if p.Model == nil || p.Model.DisplayName == nil || *p.Model.DisplayName != "Grok Build" {
+		t.Errorf("model.display_name: got %+v", p.Model)
+	}
+	if p.ContextWindow == nil || p.ContextWindow.UsedPercentage == nil || *p.ContextWindow.UsedPercentage != 12 {
+		t.Errorf("context_window.used_percentage: got %+v", p.ContextWindow)
+	}
+	if p.ContextWindow == nil || p.ContextWindow.ContextWindowSize == nil || *p.ContextWindow.ContextWindowSize != 256000 {
+		t.Errorf("context_window.context_window_size: got %+v", p.ContextWindow)
+	}
+	if p.Cwd == nil || *p.Cwd != "/work/demo" {
+		t.Errorf("cwd: got %v", p.Cwd)
+	}
+	if p.Product != nil || p.IsAntigravity() {
+		t.Errorf("grok sends no product key; IsAntigravity must be false (got %v)", p.Product)
+	}
+	if p.RateLimits != nil || len(p.Quota) != 0 {
+		t.Errorf("grok sends no rate limits/quota; got %+v %+v", p.RateLimits, p.Quota)
+	}
+}

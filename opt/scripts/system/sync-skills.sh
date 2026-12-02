@@ -16,13 +16,24 @@ BASE_DIR="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
 # canonical skill linker for BOTH tools — install_antigravity_skills.sh and
 # install_claude_skills.sh only handle their assistant-specific config now.
 SKILLS_DESTS=("${HOME}/.gemini/config/skills" "${HOME}/.claude/skills")
+# Grok Build reads ~/.grok/skills (same SKILL.md format; it also scans
+# ~/.claude/skills by default and dedupes by name, so a skill linked in both
+# places is harmless). Gated by the OPT-IN gff flag install.ai.grok (default off).
+# shellcheck source=../../lib/gff.sh
+[ -f "$BASE_DIR/opt/lib/gff.sh" ] && . "$BASE_DIR/opt/lib/gff.sh"
+# OPT-IN (gff_opt_in, fail-closed): an unset flag or a missing gff means no ~/.grok.
+if type gff_opt_in >/dev/null 2>&1 && gff_opt_in install.ai.grok; then
+    SKILLS_DESTS+=("${HOME}/.grok/skills")
+fi
 
 show_help() {
     echo "Usage: sync-skills [FLAGS]"
     echo ""
     echo "Synchronizes agent skills from the dotfiles repository into both"
     # shellcheck disable=SC2088 # literal tilde paths shown in help text, not meant to expand
-    echo "~/.gemini/config/skills (Antigravity CLI) and ~/.claude/skills (Claude Code)."
+    echo "~/.gemini/config/skills (Antigravity CLI), ~/.claude/skills (Claude Code) and"
+    # shellcheck disable=SC2088 # literal tilde path shown in help text, not meant to expand
+    echo "~/.grok/skills (Grok Build; only when gff install.ai.grok is enabled)."
     echo ""
     echo "Flags:"
     echo "  --build     Build associated binaries (gss, tmux-mgr, wol, gsl) while syncing."

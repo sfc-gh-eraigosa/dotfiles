@@ -1,0 +1,11 @@
+# Fragment applied when gff flag ai.grok.statusline is on (default).
+#
+# Points Grok's status line at the gsl shim copied to ~/.grok/statusline.sh
+# (it execs `gsl render`; grok's status-line payload follows the Claude
+# convention). Only user config may set this — a repo's .grok/config.toml
+# cannot — and grok must be restarted to pick it up. Removed again, only while
+# it still equals these values, when the flag is turned off.
+
+[ui.status_line]
+type = "command"
+command = "~/.grok/statusline.sh"
