@@ -508,10 +508,12 @@ if gff_on install.tools.uv; then
   fi
 else gff_skip_msg install.tools.uv; fi
 
-# Install the Kubernetes toolchain (kubectl, helm, kind). macOS gets them from
-# packages.tsv (brew); Linux/WSL fetches the official release binaries because
-# apt has no kind package and kubectl/helm apt repos lag upstream. Local k8s
-# dev flows (kind cluster -> helm install -> kubectl) need all three.
+# Install the Kubernetes toolchain (kubectl, helm, kind). Every OS gets the
+# versions.tsv pins from install_k8s_tools.sh into ~/opt/bin. apt has no kind
+# package and the kubectl/helm apt repos lag upstream; Homebrew's formulas are
+# not used, because an already-installed bottle is never upgraded and a binary
+# this script does not own is left alone. Local k8s dev flows (kind cluster ->
+# helm install -> kubectl) need all three.
 if gff_on install.tools.k8s; then
   if [ -f "${BASE_DIR}/opt/scripts/system/install_k8s_tools.sh" ]; then
     echo "Installing Kubernetes toolchain (kubectl, helm, kind)..."

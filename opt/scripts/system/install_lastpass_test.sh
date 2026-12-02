@@ -74,9 +74,16 @@ SHADOW="${TMP}/shadow"; mkdir -p "${SHADOW}"   # first on PATH: no real lpass le
 echo "git $*" >> "$STUB_LOG"
 [ "${STUB_NOISY:-0}" = 1 ] && [ "$1" = clone ] && echo "Note: switching to 'feaeacf'. You are in 'detached HEAD' state." >&2
 case "$1" in
-    clone) for last; do :; done; mkdir -p "$last"
+    clone) branch=""; prev=""
+        for last in "$@"; do
+            if [ "$prev" = "--branch" ]; then branch="$last"; fi
+            prev="$last"
+        done
+        mkdir -p "$last"
+        printf '%s\n' "$branch" > "$STUB_TMP/cloned-branch"
         # upstream v1.6.1 pins.h, abridged: the array the installer patches;
-        # STUB_PINS_H picks a layout a later tag might have
+        # STUB_PINS_H picks a layout a later tag might have. v1.6.2 deleted
+        # the file; STUB_PINS_H=none is that tree.
         case "${STUB_PINS_H:-upstream}" in
             none) ;;
             upstream) printf '#ifndef PINS_H\n#define PINS_H\nconst char *PK_PINS[] = {\n\t/* current lastpass.com primary (leaf) */\n\t"YDjIAXSYj+mh+25FGifAiKN4oNOAj+as6gQv4naQG0M=",\n\t/* GlobalSign ECC OV SSL CA 2018 intermediate CA */\n\t"OD/WDbD3VsfMwwNzzy9MWd9JXppKB77Vb3ST2wn9meg="\n};\n#endif\n' > "$last/pins.h" ;;
@@ -85,7 +92,16 @@ case "$1" in
             odd) printf 'const char *PK_PINS[] = {\n\t"YDjIAXSYj+mh+25FGifAiKN4oNOAj+as6gQv4naQG0M=", "OD/WDbD3VsfMwwNzzy9MWd9JXppKB77Vb3ST2wn9meg="\n};\n' > "$last/pins.h" ;;
         esac
         exit 0 ;;
-    -C) [ "$3" = rev-parse ] && echo "${STUB_GIT_COMMIT:-feaeacf1549da07a646505cc531e63d6dfdc0f3f}" ;;
+    -C) if [ "$3" = rev-parse ]; then
+            if [ -n "${STUB_GIT_COMMIT:-}" ]; then
+                echo "${STUB_GIT_COMMIT}"
+            else
+                case "$(cat "$STUB_TMP/cloned-branch" 2>/dev/null)" in
+                    v1.6.2) echo ed812dfca1910cdd168492ea851c2005813b450d ;;
+                    *) echo feaeacf1549da07a646505cc531e63d6dfdc0f3f ;;
+                esac
+            fi
+        fi ;;
 esac
 exit 0
 EOS
@@ -98,7 +114,9 @@ if [ "$1" = "--build" ] && [ "${STUB_BUILD_FAILS:-0}" = 1 ]; then echo "cipher.c
 if [ "$1" = "--build" ]; then
     # the built binary carries pins.h as it was at build time, as the real one does
     # (STUB_BUILD_IGNORES_PINS=1: a build that compiled some other header)
-    mkdir -p "$2"; { printf '#!/bin/sh\necho "LastPass CLI v%s"\n' "${STUB_BUILT_VERSION:-1.6.1}"; [ "${STUB_BUILD_IGNORES_PINS:-0}" = 1 ] || sed "s/^/# /" "$2/../pins.h" 2>/dev/null; } > "$2/lpass"; chmod +x "$2/lpass"
+    built="${STUB_BUILT_VERSION:-}"
+    if [ -z "$built" ]; then built="$(cat "$STUB_TMP/cloned-branch" 2>/dev/null || echo v1.6.1)"; built="${built#v}"; fi
+    mkdir -p "$2"; { printf '#!/bin/sh\necho "LastPass CLI v%s"\n' "$built"; [ "${STUB_BUILD_IGNORES_PINS:-0}" = 1 ] || sed "s/^/# /" "$2/../pins.h" 2>/dev/null; } > "$2/lpass"; chmod +x "$2/lpass"
 fi
 exit 0
 EOS
@@ -118,17 +136,28 @@ run_lp() {  # run_lp [VAR=value ...]  (stdin is not a terminal)
 }
 
 # 1. Fresh Debian-like host, sudo cached: deps via apt, clone at the tag, commit checked, built, installed.
-out="$(run_lp)"; rc=$?
+#    v1.6.2 has no pins.h (upstream #742); STUB_PINS_H=none is that tree.
+out="$(run_lp STUB_PINS_H=none)"; rc=$?
 assert_eq "${rc}" "0" "fresh apt host exits 0"
 assert_eq "$(grep -c '^sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install' "${LOG}")" "1" "build deps installed once through sudo, non-interactively, without needrestart's report"
 assert_eq "$(grep -c 'apt-get install.*lastpass-cli' "${LOG}")" "0" "the distro lastpass-cli package is never installed"
-assert_eq "$(grep -c '^git clone .*--branch v1.6.1 .*lastpass/lastpass-cli' "${LOG}")" "1" "clones upstream at the pinned tag"
+assert_eq "$(grep -c '^git clone .*--branch v1.6.2 .*lastpass/lastpass-cli' "${LOG}")" "1" "clones upstream at the pinned tag"
 assert_eq "$(grep -c '^git -C .* rev-parse HEAD' "${LOG}")" "1" "checks the tag's commit"
 assert_eq "$(grep -c '^cmake --build' "${LOG}")" "1" "builds once"
 assert_file_exists "${DEST}/lpass" "lpass lands in LASTPASS_INSTALL_DIR"
-assert_eq "$(printf '%s' "${out}" | grep -c 'Success! lastpass-cli 1.6.1')" "1" "success names the built version"
-# LastPass moved lastpass.com to a GlobalSign E46 chain in October 2026; 1.6.1's
-# pins.h predates it, so a stock build fails every login (upstream #740/#741).
+assert_eq "$(printf '%s' "${out}" | grep -c 'Success! lastpass-cli 1.6.2')" "1" "success names the built version"
+assert_eq "$(printf '%s' "${out}" | grep -c 'commit ed812dfca191')" "1" "success names the pinned 1.6.2 commit"
+# 1.6.2 deleted pins.h (upstream #742). The default build must not apply the
+# 1.6.1 CA patch.
+assert_eq "$(grep -c 'l9l5rsCxnWfS7st1kW3EqURDe6gYtprAmX8et0XpFIA=' "${DEST}/lpass")" "0" "1.6.2 is built without the 1.6.1 CA patch"
+
+# 1p. An explicit 1.6.1 build still patches pins.h. That tag predates the
+# GlobalSign E46 chain (October 2026), so a stock build fails every login
+# (upstream #740/#741). versions.tsv no longer selects this tag.
+out="$(run_lp LASTPASS_VERSION=1.6.1)"; rc=$?
+assert_eq "${rc}" "0" "explicit 1.6.1 build exits 0"
+assert_eq "$(grep -c '^git clone .*--branch v1.6.1 .*lastpass/lastpass-cli' "${LOG}")" "1" "1.6.1 clones its own tag"
+assert_eq "$(printf '%s' "${out}" | grep -c 'Success! lastpass-cli 1.6.1')" "1" "1.6.1 success names 1.6.1"
 assert_eq "$(grep -c 'l9l5rsCxnWfS7st1kW3EqURDe6gYtprAmX8et0XpFIA=' "${DEST}/lpass")" "1" "the build pins GlobalSign GCC E46 OV TLS CA 2025"
 assert_eq "$(grep -c '4EoCLOMvTM8sf2BGKHuCijKpCfXnUUR/g/0scfb9gXM=' "${DEST}/lpass")" "1" "the build pins GlobalSign Root E46"
 assert_eq "$(grep -c 'OD/WDbD3VsfMwwNzzy9MWd9JXppKB77Vb3ST2wn9meg=' "${DEST}/lpass")" "1" "upstream's own pins are kept"
@@ -160,46 +189,48 @@ assert_eq "$(grep -c '^cmake --build' "${LOG}")" "1" "a lpass below 1.5.0 is rep
 assert_eq "$(printf '%s' "${out}" | grep -c '1.3.7 is below 1.5.0')" "1" "says the present version is below the floor"
 assert_eq "$(printf '%s' "${out}" | grep -ci 'URL')" "1" "says what the old version loses (items with a URL)"
 
-# 3. Already on the pin in the install dir, with the CA pins: no-op, nothing privileged, no clone.
-mkdir -p "${DEST}"; printf '#!/bin/sh\necho "LastPass CLI v1.6.1"\n# "l9l5rsCxnWfS7st1kW3EqURDe6gYtprAmX8et0XpFIA=",\n# "4EoCLOMvTM8sf2BGKHuCijKpCfXnUUR/g/0scfb9gXM="\n' > "${DEST}/lpass"; chmod +x "${DEST}/lpass"
+# 3. Already on the pin in the install dir: no-op, nothing privileged, no clone.
+#    1.6.2 needs no CA pins (upstream #742).
+mkdir -p "${DEST}"; printf '#!/bin/sh\necho "LastPass CLI v1.6.2"\n' > "${DEST}/lpass"; chmod +x "${DEST}/lpass"
 : > "${LOG}"
 out="$(env STUB_LOG="${LOG}" STUB_TMP="${TMP}" STUB_DEST="${DEST}" LASTPASS_INSTALL_DIR="${DEST}" HOME="${TMP}/home" PATH="${SHADOW}:${BIN}:/usr/bin:/bin" bash "${SCRIPT}" 2>&1 </dev/null)"; rc=$?
 assert_eq "${rc}" "0" "already-installed exits 0"
-assert_eq "$(printf '%s' "${out}" | grep -c 'already installed: .*(1.6.1)')" "1" "already-installed is reported"
+assert_eq "$(printf '%s' "${out}" | grep -c 'already installed: .*(1.6.2)')" "1" "already-installed is reported"
 assert_eq "$(wc -l < "${LOG}" | tr -d ' ')" "0" "already-installed touches neither sudo, git nor cmake"
 
 # 3b. A 1.6.1 built before the pins (every host until 2026-10-24): rebuilt once, and says why.
 printf '#!/bin/sh\necho "LastPass CLI v1.6.1"\n' > "${DEST}/lpass"; chmod +x "${DEST}/lpass"
 : > "${LOG}"
-out="$(env STUB_LOG="${LOG}" STUB_TMP="${TMP}" STUB_DEST="${DEST}" LASTPASS_INSTALL_DIR="${DEST}" HOME="${TMP}/home" TMPDIR="${TMP}" PATH="${SHADOW}:${BIN}:/usr/bin:/bin" bash "${SCRIPT}" 2>&1 </dev/null)"; rc=$?
+out="$(env LASTPASS_VERSION=1.6.1 STUB_LOG="${LOG}" STUB_TMP="${TMP}" STUB_DEST="${DEST}" LASTPASS_INSTALL_DIR="${DEST}" HOME="${TMP}/home" TMPDIR="${TMP}" PATH="${SHADOW}:${BIN}:/usr/bin:/bin" bash "${SCRIPT}" 2>&1 </dev/null)"; rc=$?
 assert_eq "${rc}" "0" "unpinned 1.6.1 exits 0"
 assert_eq "$(grep -c '^cmake --build' "${LOG}")" "1" "an unpinned 1.6.1 is rebuilt"
 assert_eq "$(printf '%s' "${out}" | grep -c 'lacks the LastPass CA pins')" "1" "says the present build lacks the pins"
 assert_eq "$(grep -c 'l9l5rsCxnWfS7st1kW3EqURDe6gYtprAmX8et0XpFIA=' "${DEST}/lpass")" "1" "the rebuilt lpass carries the pin"
 
-# 3c. pins.h is not where the patch expects it (upstream moved it): refuse rather than build an lpass that cannot log in.
-out="$(run_lp STUB_PINS_H=none)"; rc=$?
+# 3c. 1.6.1 with no pins.h: refuse rather than build an lpass that cannot log in.
+#     1.6.2 has no pins.h on purpose, and test 1 already builds that tree.
+out="$(run_lp LASTPASS_VERSION=1.6.1 STUB_PINS_H=none)"; rc=$?
 assert_eq "${rc}" "1" "no pins.h exits 1"
 assert_eq "$(grep -c '^cmake' "${LOG}")" "0" "nothing is built without pins.h"
 
 # 3d. Another layout a later tag might ship: spaces, trailing whitespace — patched, each pin its own element.
-out="$(run_lp STUB_PINS_H=spaces)"; rc=$?
+out="$(run_lp LASTPASS_VERSION=1.6.1 STUB_PINS_H=spaces)"; rc=$?
 assert_eq "${rc}" "0" "space-indented pins.h exits 0"
 assert_eq "$(grep -c '^#     "OD/WDbD3VsfMwwNzzy9MWd9JXppKB77Vb3ST2wn9meg=",$' "${DEST}/lpass")" "1" "space-indented: the last pin gains its comma (trailing space dropped)"
 
 # 3e. A second array after PK_PINS: only PK_PINS gets the CA pins.
-out="$(run_lp STUB_PINS_H=two-arrays)"; rc=$?
+out="$(run_lp LASTPASS_VERSION=1.6.1 STUB_PINS_H=two-arrays)"; rc=$?
 assert_eq "${rc}" "0" "two arrays exits 0"
 assert_eq "$(sed -n '/LEAF_PINS/,/};/p' "${DEST}/lpass" | grep -c 'l9l5rs\|4EoCLO')" "0" "the second array is left alone"
 assert_eq "$(sed -n '/PK_PINS/,/};/p' "${DEST}/lpass" | grep -c 'l9l5rs\|4EoCLO')" "2" "PK_PINS carries both pins"
 
 # 3f. A line the patch cannot read (two pins on one line): refuse, build nothing.
-out="$(run_lp STUB_PINS_H=odd)"; rc=$?
+out="$(run_lp LASTPASS_VERSION=1.6.1 STUB_PINS_H=odd)"; rc=$?
 assert_eq "${rc}" "1" "unreadable pins.h exits 1"
 assert_eq "$(grep -c '^cmake' "${LOG}")" "0" "nothing is built from an unreadable pins.h"
 
 # 3g. The build compiled something other than the patched header: refuse to install it.
-out="$(run_lp STUB_BUILD_IGNORES_PINS=1)"; rc=$?
+out="$(run_lp LASTPASS_VERSION=1.6.1 STUB_BUILD_IGNORES_PINS=1)"; rc=$?
 assert_eq "${rc}" "1" "a build without the pins exits 1"
 assert_eq "$(printf '%s' "${out}" | grep -c 'does not carry the LastPass CA pins')" "1" "says the build lacks the pins"
 installed_unpinned=no; [ -e "${DEST}/lpass" ] && installed_unpinned=yes
@@ -208,12 +239,15 @@ assert_eq "${installed_unpinned}" "no" "an unpinned build is not installed"
 # 3h. An unpinned 1.6.1 that cannot be rebuilt (no sudo, no tty, no headers): say it stays broken.
 rm -f "${TMP}/deps-installed"; mkdir -p "${DEST}"; printf '#!/bin/sh\necho "LastPass CLI v1.6.1"\n' > "${DEST}/lpass"; chmod +x "${DEST}/lpass"
 : > "${LOG}"
-out="$(env STUB_LOG="${LOG}" STUB_TMP="${TMP}" STUB_DEST="${DEST}" STUB_SUDO_NEEDS_PASSWORD=1 LASTPASS_INSTALL_DIR="${DEST}" HOME="${TMP}/home" TMPDIR="${TMP}" PATH="${SHADOW}:${BIN}:/usr/bin:/bin" bash "${SCRIPT}" 2>&1 </dev/null)"; rc=$?
+out="$(env LASTPASS_VERSION=1.6.1 STUB_LOG="${LOG}" STUB_TMP="${TMP}" STUB_DEST="${DEST}" STUB_SUDO_NEEDS_PASSWORD=1 LASTPASS_INSTALL_DIR="${DEST}" HOME="${TMP}/home" TMPDIR="${TMP}" PATH="${SHADOW}:${BIN}:/usr/bin:/bin" bash "${SCRIPT}" 2>&1 </dev/null)"; rc=$?
 assert_eq "${rc}" "0" "unpinned and unbuildable exits 0 (fleet update must not stall)"
 assert_eq "$(printf '%s' "${out}" | grep -c 'cannot log in to LastPass')" "1" "warns that the present lpass cannot log in"
 
-# 3i. Another pinned version: no extra pins apply (the bump drops the patch).
-assert_eq "$(LASTPASS_VERSION=1.7.0 bash -c '. /dev/null; LPASS_VERSION=1.7.0; '"$(sed -n '/^LPASS_EXTRA_PINS=()/,/^fi$/p' "${SCRIPT}")"'; echo ${#LPASS_EXTRA_PINS[@]}')" "0" "a version other than 1.6.1 carries no extra pins"
+# 3i. A version other than 1.6.1 is built unpatched, even with no pins.h.
+out="$(run_lp LASTPASS_VERSION=1.7.0 STUB_PINS_H=none)"; rc=$?
+assert_eq "${rc}" "0" "1.7.0 with no pins.h exits 0"
+assert_eq "$(grep -c 'l9l5rsCxnWfS7st1kW3EqURDe6gYtprAmX8et0XpFIA=' "${DEST}/lpass")" "0" "1.7.0 is built without the 1.6.1 patch"
+assert_eq "$(printf '%s' "${out}" | grep -c 'no LASTPASS_COMMIT pinned for 1.7.0')" "1" "an unlisted version says its commit is not pinned"
 
 # 4. The tag resolves to another commit: refuse, install nothing.
 out="$(run_lp STUB_GIT_COMMIT=0000000000000000000000000000000000000000)"; rc=$?
@@ -262,7 +296,7 @@ out="$(run_lp STUB_OS=FreeBSD)"; rc=$?
 assert_eq "${rc}" "1" "unsupported OS exits 1"
 
 # --- pins + gff wiring ----------------------------------------------------------
-assert_grep "versions.tsv pins lastpass-cli" '^lastpass-cli +pin +1\.6\.1 +gh:lastpass/lastpass-cli +opt/scripts/system/install_lastpass\.sh +lpass --version' "${VERSIONS}"
+assert_grep "versions.tsv pins lastpass-cli" '^lastpass-cli +pin +1\.6\.2 +gh:lastpass/lastpass-cli +opt/scripts/system/install_lastpass\.sh +lpass --version' "${VERSIONS}"
 assert_grep "fleet pins apply knows the installer's gff gate" '"opt/scripts/system/install_lastpass\.sh": *\{key: "install\.tools\.lastpass"\}' "${GATES}"
 assert_grep "features.yaml declares install.tools.lastpass" 'path: install\.tools\.lastpass$' "${FEATURES}"
 assert_eq "$(awk '$2 == "path:" { k = $3 } k == "install.tools.lastpass" && $1 == "boolDefault:" { print $2; exit }' "${FEATURES}")" \

@@ -95,10 +95,8 @@ watch                -
 -                    xsel
 -                    wl-clipboard
 
-# Kubernetes toolchain. apt has no kind package at all, and kubectl/helm need
-# third-party apt repos that lag upstream — so Linux/WSL gets the official
-# release binaries via opt/scripts/system/install_k8s_tools.sh (wired into
-# install.sh), hence the '-' APT column. macOS installs all three via brew.
-kubernetes-cli       -
-helm                 -
-kind                 -
+# Kubernetes toolchain (kubectl, helm, kind) is not a brew or apt package.
+# install_k8s_tools.sh downloads the versions.tsv pins into ~/opt/bin on every
+# OS. A brew formula installed here would be left alone by that script and
+# would never be upgraded by pkg-install-brew, so these names stay out of
+# this file.

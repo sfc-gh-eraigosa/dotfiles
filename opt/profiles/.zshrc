@@ -52,10 +52,10 @@ run_daily_maintenance() {
       GIT_TERMINAL_PROMPT=0 "${HOME}/.gitrepos" > /dev/null 2>&1
     )
   fi
-  # Setup any missing brew packages from the $HOME/Brewfile
-  if [ "$(uname -s)" = "Darwin" ] && command -v brew >/dev/null 2>&1 ; then
-    brew bundle check || brew bundle
-  fi
+  # Homebrew is not applied from the shell. install.sh runs
+  # `brew bundle --no-upgrade --file=opt/profiles/Brewfile` (install.pkg.brewfile).
+  # A bare `brew bundle` here upgraded every formula and followed ./Brewfile in
+  # the shell's cwd, which is how a terminal opened at $HOME re-ran that file.
 }
 
 # Trigger daily maintenance only in non-editor terminals
