@@ -16,13 +16,16 @@
 #   * macOS uses Homebrew, whose formula is current (1.6.x).
 #   * Pinned (versions.tsv row `lastpass-cli`) to a tag AND that tag's commit:
 #     a tag that resolves elsewhere is refused and nothing is installed.
-#   * Patched with LastPass's current CA pins (LPASS_EXTRA_PINS). lpass refuses
-#     any server key not in its compiled-in pins.h, and in October 2026
-#     lastpass.com moved to a GlobalSign E46 chain that 1.6.1 does not pin, so a
-#     stock build fails every call with "SSL peer certificate or SSH remote key
-#     was not OK" (upstream issue #740, PR #741). The patch only adds pins;
-#     chain and hostname verification are unchanged. A 1.6.1 built without them
-#     is rebuilt once. Drop the patch when a release carries the pins.
+#   * 1.6.1 is patched with LastPass's 2026-10 CA pins (LPASS_EXTRA_PINS). That
+#     tag's pins.h predates the GlobalSign E46 chain, so a stock build fails
+#     every call with "SSL peer certificate or SSH remote key was not OK"
+#     (upstream #740, PR #741). The patch only adds pins. A 1.6.1 built without
+#     them is rebuilt once.
+#   * 1.6.2 removed certificate pinning and deleted pins.h (upstream #742): TLS
+#     uses the system trust store, and the release note says older clients stop
+#     connecting once lastpass.com finishes moving to that chain. 1.6.2 is
+#     built unpatched. The pins.h patch runs only when LPASS_EXTRA_PINS is set,
+#     which is 1.6.1.
 #
 # Safe to re-run: a lpass at the pin in LASTPASS_INSTALL_DIR is a no-op. Like
 # pkg-install-apt, when sudo would need a password and there is no terminal to
@@ -31,7 +34,7 @@
 # the build goes ahead without sudo.
 #
 # Environment:
-#   LASTPASS_VERSION      tag to build (default: versions.tsv `lastpass-cli`, else 1.6.1)
+#   LASTPASS_VERSION      tag to build (default: versions.tsv `lastpass-cli`, else 1.6.2)
 #   LASTPASS_COMMIT       the commit that tag must resolve to (default: 1.6.1's)
 #   LASTPASS_INSTALL_DIR  target dir (default: ~/opt/bin)
 #   LASTPASS_FORCE=1      rebuild even when the pinned version is present
@@ -47,30 +50,30 @@ fi
 # Fail-open: without the lib (or the manifest) the hardcoded default applies.
 command -v pins_want >/dev/null 2>&1 || pins_want() { printf '%s\n' "${2:-}"; }
 
-LPASS_VERSION="${LASTPASS_VERSION:-$(pins_want lastpass-cli 1.6.1)}"
+LPASS_VERSION="${LASTPASS_VERSION:-$(pins_want lastpass-cli 1.6.2)}"
 LPASS_VERSION="${LPASS_VERSION#v}"
-# The commit v1.6.1 resolves to upstream; a different pin needs its own.
+# The commit each pinned tag resolves to upstream. A different pin needs its own,
+# passed as LASTPASS_COMMIT; an unknown version builds the tag and says so.
 if [ -n "${LASTPASS_COMMIT:-}" ]; then
     LPASS_COMMIT="${LASTPASS_COMMIT}"
 elif [ "${LPASS_VERSION}" = "1.6.1" ]; then
     LPASS_COMMIT=feaeacf1549da07a646505cc531e63d6dfdc0f3f
+elif [ "${LPASS_VERSION}" = "1.6.2" ]; then
+    # v1.6.2 is an annotated tag; this is the commit `rev-parse HEAD` returns.
+    LPASS_COMMIT=ed812dfca1910cdd168492ea851c2005813b450d
 else
     LPASS_COMMIT=""
 fi
 # Below this the server drops items that carry a URL (see the header).
 LPASS_MIN=1.5.0
-# SPKI SHA-256 pins (base64) added to pins.h, checked against the live chain
-# on 2026-10-24 (openssl s_client | x509 -pubkey | pkey -outform der | sha256).
-# For 1.6.1 only: a versions.tsv bump to a release is what drops the patch, so
-# re-check that release's pins.h before bumping. Descriptions go into a C
-# comment: letters, digits, spaces and ( ) . , ' - only.
-LPASS_EXTRA_PINS=()
-if [ "${LPASS_VERSION}" = "1.6.1" ]; then
-    LPASS_EXTRA_PINS=(
-        "l9l5rsCxnWfS7st1kW3EqURDe6gYtprAmX8et0XpFIA=|GlobalSign GCC E46 OV TLS CA 2025 intermediate CA (lastpass.com from 2026-10)"
-        "4EoCLOMvTM8sf2BGKHuCijKpCfXnUUR/g/0scfb9gXM=|GlobalSign Root E46 (that intermediate's root)"
-    )
-fi
+# SPKI SHA-256 pins (base64) a pre-1.6.2 binary must carry, checked against the
+# live chain on 2026-10-24. has_pins greps these out of any older lpass.
+# 1.6.2 deleted pins.h, so the build patches them in only for 1.6.1.
+# Descriptions go into a C comment: letters, digits, spaces and ( ) . , ' - only.
+LPASS_EXTRA_PINS=(
+    "l9l5rsCxnWfS7st1kW3EqURDe6gYtprAmX8et0XpFIA=|GlobalSign GCC E46 OV TLS CA 2025 intermediate CA (lastpass.com from 2026-10)"
+    "4EoCLOMvTM8sf2BGKHuCijKpCfXnUUR/g/0scfb9gXM=|GlobalSign Root E46 (that intermediate's root)"
+)
 INSTALL_DIR="${LASTPASS_INSTALL_DIR:-${HOME}/opt/bin}"
 REPO="${LASTPASS_REPO:-https://github.com/lastpass/lastpass-cli.git}"
 OWN="${INSTALL_DIR}/lpass"
@@ -262,7 +265,11 @@ if [ -n "${LPASS_COMMIT}" ]; then
 else
     warn "no LASTPASS_COMMIT pinned for ${LPASS_VERSION}; building whatever tag v${LPASS_VERSION} points at"
 fi
-patch_pins "${SRC}/pins.h" || die "could not add the LastPass CA pins to ${SRC}/pins.h (did upstream move the PK_PINS array?); refusing to build an lpass that cannot log in"
+# 1.6.2 deleted pins.h (upstream #742). The CA patch is only for 1.6.1.
+# Any other version is built as upstream shipped it.
+if [ "${LPASS_VERSION}" = "1.6.1" ]; then
+    patch_pins "${SRC}/pins.h" || die "could not add the LastPass CA pins to ${SRC}/pins.h (did upstream move the PK_PINS array?); refusing to build an lpass that cannot log in"
+fi
 quietly "cmake configure" cmake -S "${SRC}" -B "${SRC}/build" -DCMAKE_BUILD_TYPE=Release
 quietly "cmake build" cmake --build "${SRC}/build" -j"$(nproc 2>/dev/null || echo 2)"
 [ -x "${SRC}/build/lpass" ] || die "the build produced no lpass binary"

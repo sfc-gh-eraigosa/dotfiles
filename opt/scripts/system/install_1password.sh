@@ -30,7 +30,7 @@
 #
 # Environment:
 #   OP_VERSION          release to install (default: versions.tsv `1password-cli`
-#                       row, else 2.41.0); `latest` asks 1Password's update feed
+#                       row, else 2.42.0); `latest` asks 1Password's update feed
 #   OP_INSTALL_DIR      target dir (default: ~/opt/bin)
 #   OP_FORCE=1          reinstall even when the wanted version is present
 #   OP_RELEASE_BASE     download base (default:
@@ -52,7 +52,7 @@ fi
 # Fail-open: without the lib (or the manifest) the hardcoded default applies.
 command -v pins_want >/dev/null 2>&1 || pins_want() { printf '%s\n' "${2:-}"; }
 
-OP_VERSION="${OP_VERSION:-$(pins_want 1password-cli 2.41.0)}"
+OP_VERSION="${OP_VERSION:-$(pins_want 1password-cli 2.42.0)}"
 OP_VERSION="${OP_VERSION#v}"
 INSTALL_DIR="${OP_INSTALL_DIR:-${HOME}/opt/bin}"
 RELEASE_BASE="${OP_RELEASE_BASE:-https://cache.agilebits.com/dist/1P/op2/pkg}"

@@ -3,11 +3,10 @@
 # Kubernetes Toolchain Setup — install kubectl, helm, and kind into ~/opt/bin
 # ==============================================================================
 # Why this exists:
-#   * macOS installs these from opt/profiles/packages.tsv (brew: kubernetes-cli,
-#     helm, kind).
-#   * Debian/Ubuntu/WSL apt has no kind package at all, and kubectl/helm require
-#     third-party apt repos that lag upstream — so Linux/WSL fetches the
-#     official release binaries instead (mirrors install_yq.sh / install_sops.sh).
+#   * Every OS downloads the official release binaries into ~/opt/bin. apt has
+#     no kind package, and the kubectl/helm apt repos lag upstream. Homebrew
+#     is not used: pkg-install-brew never upgrades a formula that is already
+#     installed, so a 2021 bottle would sit in front of the pin forever.
 #   * Local k8s dev flows (e.g. a kind-based `make e2e`: kind cluster ->
 #     helm install -> kubectl wait) fail with a bare `command not found`
 #     without them.
@@ -15,8 +14,8 @@
 # Converges (objective `pins`): each tool's version comes from
 # opt/profiles/versions.tsv (pins_want kubectl|helm|kind). Each tool is handled
 # independently: absent or a different version in ~/opt/bin -> download WANT;
-# already on it -> no-op. A tool that resolves OUTSIDE ~/opt/bin (brew, apt,
-# k3s's kubectl) is left alone. WANT=latest resolves upstream first (kubectl:
+# already on it -> no-op. A tool that resolves OUTSIDE ~/opt/bin (a leftover
+# brew formula, apt, k3s's kubectl) is left alone. WANT=latest resolves upstream first (kubectl:
 # dl.k8s.io stable.txt; helm/kind: the GitHub releases API). With no manifest
 # the default is `latest`, i.e. the pre-pins behaviour.
 #

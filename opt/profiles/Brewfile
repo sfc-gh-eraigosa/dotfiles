@@ -1,5 +1,7 @@
-# Setup local dev env
-# Run: brew bundle
+# macOS-only Homebrew extras.
+# install.sh applies this file on Darwin:
+#   brew bundle --no-upgrade --file=opt/profiles/Brewfile
+# (gff install.pkg.brewfile, default on). The shell does not.
 #
 # NOTE: The cross-platform common core (git, gh, jq, vim, tmux, htop, ncdu,
 #       shellcheck, gnupg, corkscrew, cmake, protobuf, zstd, coreutils, etc.)
@@ -101,7 +103,6 @@ brew 'clang-format' if Hardware::CPU.arm?
 brew 'opa'
 brew 'grpcui'
 brew 'grpcurl'
-brew 'kind'
 brew 'awscli'
 
 # https://github.com/snowflakedb/image-advisor
