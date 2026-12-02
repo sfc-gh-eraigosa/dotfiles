@@ -959,19 +959,18 @@ else
   echo "SKIP (gff: install.ai.grok is opt-in and not enabled — gff set install.ai.grok true)"
 fi
 
-# herdr's grok integration is not a marketplace plugin. `herdr integration
-# install grok` writes ~/.grok/hooks/herdr.json and herdr-agent-state.sh so a
-# pane can be resumed with `grok --resume`. The integrations step above runs
-# before this binary exists on a full install.sh, and herdr requires the
-# ~/.grok directory, which the binary install and the config step create.
-# Same flag as the earlier pass. A host with no grok on PATH is skipped
-# inside install_herdr.sh, with no extra work.
+# Second pass: `herdr integration install grok` writes ~/.grok/hooks/herdr.json
+# so a pane can resume with `grok --resume`. The integrations block above is
+# still before the grok binary on a full install.sh, and herdr needs ~/.grok,
+# which the binary install and the config step create. Same flag. This pass
+# stays quiet when grok is absent, and it does not repeat the flag-off skip
+# the earlier block already printed (including under --phase deps).
 if gff_on install.tools.herdr-integrations; then
   if [ -f "${BASE_DIR}/opt/scripts/system/install_herdr.sh" ] && command -v grok >/dev/null 2>&1; then
     echo "Installing herdr's grok integration..."
     HERDR_INTEGRATIONS=grok "${BASE_DIR}/opt/scripts/system/install_herdr.sh" integrations || echo "WARNING: herdr grok integration reported problems; continuing."
   fi
-else gff_skip_msg install.tools.herdr-integrations; fi
+fi
 
 # Claude settings + hooks are provisioned by install_claude_skills.sh (called
 # above): ~/.claude/settings.json is a host-owned file with the forced subset

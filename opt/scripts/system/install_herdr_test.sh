@@ -387,6 +387,8 @@ else
     assert_eq "grok-integration@${grok_integ_line:-missing} skills@${grok_skills_line:-missing}" "ordered" \
         "herdr grok integration runs after install_grok_skills.sh"
 fi
+assert_eq "$(grep -c 'gff_skip_msg install.tools.herdr-integrations' "${INSTALL_SH}")" "1" \
+    "herdr-integrations skip is announced once (the grok pass stays quiet when the flag is off)"
 
 # --- plugins mode: manifest rows, each behind its own gff flag ----------------
 PLUG_FIX="${TMP}/plugins"

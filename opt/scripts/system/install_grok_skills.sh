@@ -57,7 +57,7 @@ toml_merge_ok() {
     command -v yq >/dev/null 2>&1 || return 1
     printf 'a = 1\n' | yq -p toml -o toml '.' >/dev/null 2>&1
 }
-toml_step() { # toml_step <merge|unset> <fragment>
+toml_step() { # toml_step <merge|fill|unset> <fragment>
     bash "$APPLY_TOML" "$1" "$CONFIG" "$BASE_DIR/ai/grok/$2" \
         || echo "  WARNING: forced-config step '$1 $2' failed; config.toml left as it was" >&2
 }

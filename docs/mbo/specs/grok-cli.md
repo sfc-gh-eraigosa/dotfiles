@@ -130,7 +130,6 @@ or `XAI_API_KEY` for any live test (auth is never stored by the repo).
 ## 8. Out of scope (and why)
 
 - **AI teams → grok subagents** (`~/.grok/agents/`): file format undocumented; follow-up objective once the spike shows it.
-- **herdr integration for grok**: in scope. `install.sh` runs `herdr integration install grok` after the binary and `~/.grok` exist (`HERDR_INTEGRATIONS`, default includes `grok`). Not a herdr marketplace plugin.
 - **`grok-config remote`**: no grok equivalent of `--remote-control`.
 - Grok's own `grok import` from Claude Code: unrelated to provisioning.
 - Storing or syncing grok credentials: never.
@@ -157,6 +156,7 @@ Reality, observed on a real grok 1.0.92 (aarch64) and from the user guide it shi
 | Health via `grok doctor` / subcommands | **`--version` only** | Every other grok subcommand refuses to run signed out. |
 | `grok_adapter.sh` possibly unnecessary | still needed (thin) | Grok sends snake_case aliases but its tool *names* differ (`run_terminal_command`, `search_replace`). |
 | Plugin/MCP via CLI only | plugin verbs need sign-in; **MCP on/off written to `disabled_mcp_servers`** | Works signed out; recorded so a flag turned back on undoes only our entries. |
+| herdr integration for grok was out of scope | `install.sh` runs `herdr integration install grok` after the binary and `~/.grok` exist | herdr ships that integration (`HERDR_INTEGRATIONS` includes `grok`). It is a SessionStart hook, not a row in `ai/herdr/plugins.tsv`. |
 
 **Default OFF (operator decision, 2026-11-30):** `install.tools.grok`, `install.ai.grok` and
 `install.windows.grok` are `boolDefault: false`, gated with the fail-closed `gff_opt_in` / `Test-GffOptIn`
