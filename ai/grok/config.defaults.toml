@@ -1,0 +1,23 @@
+# Preference seed for ~/.grok/config.toml. install_grok_skills.sh FILLS these
+# keys only where the host has not set them (apply-forced-toml.sh fill). A
+# later choice — a different model, vim mode, or theme — is left alone on
+# every re-run. These are the options selected on the operator's machine
+# (2026-12-02): fullscreen, timeline, vim in the prompt, steer follow-ups,
+# GrokNight as the dark theme, and grok-4.7-build-fast for new sessions.
+# permission_mode "auto" is also the TUI default; it is seeded so a fresh
+# config states it. Not forced: auth, plugins, and the privacy banner stay
+# host-owned.
+
+[ui]
+permission_mode = "auto"
+compact_mode = false
+screen_mode = "fullscreen"
+show_timeline = true
+auto_dark_theme = "groknight"
+follow_up_behavior = "steer"
+
+[keys]
+vim = "all"
+
+[models]
+default = "grok-4.7-build-fast"

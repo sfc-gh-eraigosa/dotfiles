@@ -46,6 +46,7 @@ A flag turned **off** undoes only what this repo wrote; nothing is uninstalled.
 | ---- | ------- | ---- |
 | `aliases.sh` | `grok()` wrapper (tmux auto-anchor, `--always-approve` when the YOLO sentinel exists) and `grok-config status\|yolo on\|off\|doctor`. **Copied** to `~/.config/grok/aliases.sh`; sentinel `~/.config/grok/yolo.enabled`. | `claude/aliases.sh` |
 | `config.forced.toml` | Forced permission policy: `[permission]` deny/ask **replaced**, allow **unioned**, merged into the host-owned `~/.grok/config.toml` on every run by `opt/scripts/system/apply-forced-toml.sh`. | `claude/settings.forced.json` |
+| `config.defaults.toml` | Preference seed (vim, fullscreen, timeline, steer, GrokNight, `grok-4.7-build-fast`). **Filled only where the host key is absent** — a later choice is never overwritten. | — |
 | `config.hooks.toml` | `[compat.claude] hooks = false` — applied while `ai.grok.hooks` is on. | — |
 | `config.statusline.toml` | `[ui.status_line]` → the gsl shim — applied while `ai.grok.statusline` is on. | `settings.forced.json` `statusLine` |
 | `hooks.json.template` | One `PreToolUse` entry running `~/.grok/hooks/grok_adapter.sh safety_guard.sh privacy_guard.sh`, `failClosed`. Rendered (`__HOME__`) to `~/.grok/hooks/guards.json`. | `antigravity/hooks.json.template` |
@@ -81,7 +82,8 @@ by `ai/hooks/grok_adapter.sh` (`run_terminal_command`→shell, `search_replace`/
 ## Not done yet (recorded, not hidden)
 
 - **Native-Windows config** (guards, status line, permission rules): only the binary is installed there.
-- **AI teams → grok subagents** (`~/.grok/agents/`), **herdr integration**, **`gsl` MCP segment** for
+- **Herdr** is `herdr integration install grok` (a SessionStart hook in `~/.grok/hooks/herdr.json`), run by `install_herdr.sh` after the Grok config dir exists. It is not a row in `ai/herdr/plugins.tsv`.
+- **AI teams → grok subagents** (`~/.grok/agents/`), **`gsl` MCP segment** for
   grok (still reads `claude mcp list`).
 - Live evidence on Jetson / Spark / macOS / WSL / Windows and a signed-in capture of the real
   status-line and hook payloads — see `docs/mbo/plans/grok-cli/TRACKING.md`.

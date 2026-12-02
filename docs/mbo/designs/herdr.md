@@ -167,7 +167,7 @@ follow-up); everything else is cheaper to adopt than to rebuild. Verdict stays *
     download the release asset, **verify SHA-256 from the manifest (fail-closed)**, atomically replace the
     binary, verify it runs, and warn if another `herdr` shadows ours in PATH. `armv7l/armv6l` → skip.
   - `integrations` (`install.sh --phase config`, flag `install.tools.herdr-integrations`): for each id in
-    `HERDR_INTEGRATIONS` (default `claude antigravity-cli`) whose agent CLI exists, run
+    `HERDR_INTEGRATIONS` (default `claude antigravity-cli grok`) whose agent CLI exists, run
     `herdr integration install <id>` (idempotent upstream). Placed **after** `install_antigravity_skills.sh`
     so the hooks.json re-render is repaired on every run.
 - Two gff flags in `.github/gff/features.yaml` (`tools` group, default on); `INSTALL_TOOLS_HERDR` in
@@ -187,7 +187,7 @@ confined to agent config dirs and are inert outside herdr panes.
 ## 6. Rollback
 
 `gff set install.tools.herdr false` and `gff set install.tools.herdr-integrations false`; remove
-`~/opt/bin/herdr`; `herdr integration uninstall claude antigravity-cli` before removing the binary if the
+`~/opt/bin/herdr`; `herdr integration uninstall claude antigravity-cli grok` before removing the binary if the
 hooks should go too. `~/.config/herdr` and `~/.herdr/worktrees` are user data and are left alone.
 
 ## 7. Evidence expectations

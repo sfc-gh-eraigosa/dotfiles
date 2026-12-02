@@ -57,7 +57,7 @@ toml_merge_ok() {
     command -v yq >/dev/null 2>&1 || return 1
     printf 'a = 1\n' | yq -p toml -o toml '.' >/dev/null 2>&1
 }
-toml_step() { # toml_step <merge|unset> <fragment>
+toml_step() { # toml_step <merge|fill|unset> <fragment>
     bash "$APPLY_TOML" "$1" "$CONFIG" "$BASE_DIR/ai/grok/$2" \
         || echo "  WARNING: forced-config step '$1 $2' failed; config.toml left as it was" >&2
 }
@@ -80,6 +80,11 @@ if toml_merge_ok; then
         gff_skip_msg ai.grok.statusline
         toml_step unset config.statusline.toml
     fi
+
+    # Preferences (model, vim, theme, screen). fill, not merge: a host that
+    # already chose something else keeps it. See ai/grok/config.defaults.toml.
+    echo "  Seeding Grok preferences the host has not set"
+    toml_step fill config.defaults.toml
 else
     echo "  WARNING: need jq and a mikefarah yq with TOML support to merge the forced config — config.toml left as is" >&2
 fi
