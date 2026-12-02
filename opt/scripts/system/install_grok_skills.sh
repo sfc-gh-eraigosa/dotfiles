@@ -80,6 +80,11 @@ if toml_merge_ok; then
         gff_skip_msg ai.grok.statusline
         toml_step unset config.statusline.toml
     fi
+
+    # Preferences (model, vim, theme, screen). fill, not merge: a host that
+    # already chose something else keeps it. See ai/grok/config.defaults.toml.
+    echo "  Seeding Grok preferences the host has not set"
+    toml_step fill config.defaults.toml
 else
     echo "  WARNING: need jq and a mikefarah yq with TOML support to merge the forced config — config.toml left as is" >&2
 fi

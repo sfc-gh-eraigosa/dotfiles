@@ -377,6 +377,17 @@ else
         "herdr integrations run after install_antigravity_skills.sh"
 fi
 
+assert_grep "default integration list includes grok" \
+    'HERDR_INTEGRATIONS:-claude antigravity-cli grok' "${SCRIPT}"
+grok_skills_line="$(grep -n 'install_grok_skills.sh' "${INSTALL_SH}" | head -1 | cut -d: -f1)"
+grok_integ_line="$(grep -n 'HERDR_INTEGRATIONS=grok' "${INSTALL_SH}" | head -1 | cut -d: -f1)"
+if [ -n "${grok_skills_line}" ] && [ -n "${grok_integ_line}" ] && [ "${grok_integ_line}" -gt "${grok_skills_line}" ]; then
+    assert_eq "ordered" "ordered" "herdr grok integration runs after install_grok_skills.sh (line ${grok_integ_line} > ${grok_skills_line})"
+else
+    assert_eq "grok-integration@${grok_integ_line:-missing} skills@${grok_skills_line:-missing}" "ordered" \
+        "herdr grok integration runs after install_grok_skills.sh"
+fi
+
 # --- plugins mode: manifest rows, each behind its own gff flag ----------------
 PLUG_FIX="${TMP}/plugins"
 mkdir -p "${PLUG_FIX}/bin" "${PLUG_FIX}/keys"

@@ -130,7 +130,7 @@ or `XAI_API_KEY` for any live test (auth is never stored by the repo).
 ## 8. Out of scope (and why)
 
 - **AI teams → grok subagents** (`~/.grok/agents/`): file format undocumented; follow-up objective once the spike shows it.
-- **herdr integration for grok**: needs herdr support first.
+- **herdr integration for grok**: in scope. `install.sh` runs `herdr integration install grok` after the binary and `~/.grok` exist (`HERDR_INTEGRATIONS`, default includes `grok`). Not a herdr marketplace plugin.
 - **`grok-config remote`**: no grok equivalent of `--remote-control`.
 - Grok's own `grok import` from Claude Code: unrelated to provisioning.
 - Storing or syncing grok credentials: never.

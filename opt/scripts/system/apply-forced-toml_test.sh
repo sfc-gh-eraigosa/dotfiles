@@ -92,6 +92,30 @@ printf '[ui.status_line]\ncommand = "/my/own.sh"\n' > "$T/h3.toml"
 bash "$APPLY" unset "$T/h3.toml" "$T/hookfrag.toml"
 assert_eq "$(get "$T/h3.toml" '.ui.status_line.command')" '"/my/own.sh"' "unset keeps a host's own DIFFERENT value"
 
+# --- fill sets only keys the host has not set ---
+cat > "$T/seed.toml" <<'S'
+# SEED HEADER must not leak
+[ui]
+show_timeline = true
+permission_mode = "auto"
+[keys]
+vim = "all"
+[models]
+default = "grok-4.7-build-fast"
+S
+printf '# host header\n[cli]\ninstaller = "internal"\n[models]\ndefault = "grok-build"\n[keys]\nvim = "nav"\n' > "$T/fillhost.toml"
+bash "$APPLY" fill "$T/fillhost.toml" "$T/seed.toml"
+assert_eq "$(get "$T/fillhost.toml" '.models.default')" '"grok-build"' "fill keeps a host model"
+assert_eq "$(get "$T/fillhost.toml" '.keys.vim')" '"nav"' "fill keeps a host vim mode"
+assert_eq "$(get "$T/fillhost.toml" '.ui.show_timeline')" 'true' "fill adds a missing preference"
+assert_eq "$(get "$T/fillhost.toml" '.ui.permission_mode')" '"auto"' "fill adds a missing sibling under a new table"
+assert_eq "$(get "$T/fillhost.toml" '.cli.installer')" '"internal"' "fill keeps the installer's [cli] key"
+assert_grep "fill keeps the host header comment" '# host header' "$T/fillhost.toml"
+assert_grep_negative "fill does not copy the seed header" 'SEED HEADER' "$T/fillhost.toml"
+cp "$T/fillhost.toml" "$T/fillonce.toml"
+bash "$APPLY" fill "$T/fillhost.toml" "$T/seed.toml"
+assert_eq "$(cmp -s "$T/fillonce.toml" "$T/fillhost.toml" && echo same || echo differ)" "same" "second fill changes nothing"
+
 # --- failure modes leave the host untouched ---
 printf 'not = [valid' > "$T/bad.toml"; cp "$T/bad.toml" "$T/bad.keep"
 bash "$APPLY" merge "$T/bad.toml" "$T/frag.toml" >/dev/null 2>&1; rc=$?

@@ -32,6 +32,14 @@ assert_eq "$rc" "0" "provisioner exits 0"
 assert_eq "$(tget '.cli.installer')" '"internal"' "xAI installer's [cli] key preserved"
 assert_eq "$(tget '.compat.claude.hooks')" 'false' "claude-hook compat switched off"
 assert_eq "$(tget '.ui.status_line.command')" '"~/.grok/statusline.sh"' "status_line command set"
+assert_eq "$(tget '.keys.vim')" '"all"' "fresh host: vim keys seeded"
+assert_eq "$(tget '.ui.show_timeline')" 'true' "fresh host: timeline seeded"
+assert_eq "$(tget '.ui.screen_mode')" '"fullscreen"' "fresh host: fullscreen seeded"
+assert_eq "$(tget '.ui.follow_up_behavior')" '"steer"' "fresh host: steer follow-ups seeded"
+assert_eq "$(tget '.ui.auto_dark_theme')" '"groknight"' "fresh host: dark theme seeded"
+assert_eq "$(tget '.ui.permission_mode')" '"auto"' "fresh host: permission mode seeded"
+assert_eq "$(tget '.ui.compact_mode')" 'false' "fresh host: compact mode seeded"
+assert_eq "$(tget '.models.default')" '"grok-4.7-build-fast"' "fresh host: default model seeded"
 assert_eq "$(tj '.permission.deny | length > 5')" 'true' "forced deny rules merged"
 assert_eq "$(tj '.permission.ask | index("Bash(sudo *)") != null')" 'true' "forced ask rules merged"
 assert_file_exists "$H/.grok/hooks/grok_adapter.sh" "adapter copied"
@@ -74,6 +82,9 @@ installer = "internal"
 [ui]
 theme = "solar"
 
+[keys]
+vim = "nav"
+
 [models]
 default = "grok-build"
 
@@ -83,6 +94,8 @@ C
 run
 assert_eq "$(tget '.ui.theme')" '"solar"' "host ui.theme preserved"
 assert_eq "$(tget '.models.default')" '"grok-build"' "host models.default preserved"
+assert_eq "$(tget '.keys.vim')" '"nav"' "host keys.vim is not overwritten by the seed"
+assert_eq "$(tget '.ui.show_timeline')" 'true' "a preference the host never set is filled"
 assert_eq "$(tj '.permission.allow | index("Bash(ls)") != null')" 'true' "host allow rule kept (unioned)"
 assert_eq "$(tj '.permission.allow | index("Bash(gss push*)")')" 'null' "no forced allow: gss push/pr/sync stay prompted (their gate is a flag, not guaranteed)"
 assert_eq "$(tj '.permission.allow')" '["Bash(ls)"]' "the host's allow list is exactly what the host had"

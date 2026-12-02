@@ -2,6 +2,7 @@
 # apply-forced-toml.sh — the TOML twin of apply-forced-settings.sh.
 #
 #   apply-forced-toml.sh merge <host.toml> <fragment.toml>
+#   apply-forced-toml.sh fill  <host.toml> <fragment.toml>
 #   apply-forced-toml.sh unset <host.toml> <fragment.toml>
 #
 # merge: deep-merge the repo's forced fragment over a host-owned TOML file, in
@@ -10,6 +11,10 @@
 #   (host ∪ forced, deduped) so a host's own allow rules survive. Every
 #   undeclared host key, and the host's comments, are preserved (mikefarah yq
 #   round-trips TOML comments). Top-level "_doc" tables are ignored.
+# fill: the reverse precedence. Keys the host has not set are taken from the
+#   fragment; a key the host already set stays, including a different value.
+#   This is how a preference seed lands on a fresh config and never clobbers
+#   a later choice (model, theme, vim). No allow-list union.
 # unset: remove only the scalar leaves the fragment would have set, and only
 #   where the host still holds the fragment's value — a host's own different
 #   value stays. This is how a gff flag turned off undoes exactly what the
@@ -24,8 +29,8 @@ set -euo pipefail
 die() { echo "apply-forced-toml: $*" >&2; exit 1; }
 
 mode="${1:-}"; host="${2:-}"; frag="${3:-}"
-[ -n "$mode" ] && [ -n "$host" ] && [ -n "$frag" ] || die "usage: apply-forced-toml.sh merge|unset <host.toml> <fragment.toml>"
-case "$mode" in merge|unset) ;; *) die "unknown mode '$mode' (merge|unset)" ;; esac
+[ -n "$mode" ] && [ -n "$host" ] && [ -n "$frag" ] || die "usage: apply-forced-toml.sh merge|fill|unset <host.toml> <fragment.toml>"
+case "$mode" in merge|fill|unset) ;; *) die "unknown mode '$mode' (merge|fill|unset)" ;; esac
 command -v yq >/dev/null 2>&1 || die "yq (mikefarah) is required but not installed"
 command -v jq >/dev/null 2>&1 || die "jq is required but not installed"
 [ -f "$frag" ] || die "fragment not found: $frag"
@@ -36,7 +41,7 @@ yq -p toml -o json '.' "$frag" >/dev/null 2>&1 || die "fragment is not valid TOM
 tmp="$(mktemp "${TMPDIR:-/tmp}/forced-toml.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 
-if [ "$mode" = merge ]; then
+if [ "$mode" = merge ] || [ "$mode" = fill ]; then
     cp "$host" "$tmp"
     # Fragment without the doc-style top-level "_doc" table.
     fragclean="$(mktemp "${TMPDIR:-/tmp}/forced-frag.XXXXXX")"
@@ -46,6 +51,7 @@ if [ "$mode" = merge ]; then
     yq -p toml -o json 'del(._doc)' "$frag" | yq -p json -o toml '.' > "$fragclean"
 
     # Host and fragment allow lists, unioned below (empty lists when absent).
+    # fill does not union: a preference seed has no permission.allow.
     host_allow="$(yq -p toml -o json '.permission.allow // []' "$host" | jq -c '.')"
     frag_allow="$(yq -p toml -o json '.permission.allow // null' "$fragclean" | jq -c '.')"
 
@@ -53,15 +59,19 @@ if [ "$mode" = merge ]; then
         # eval-all finds no first document in an empty (or comment-only) host;
         # keep any comments and append the fragment.
         cat "$host" "$fragclean" > "$tmp"
+    elif [ "$mode" = fill ]; then
+        # Fragment underneath, host on top: missing keys come from the
+        # fragment, keys the host already set stay.
+        yq -p toml -o toml eval-all 'select(fi==0) * select(fi==1)' "$fragclean" "$host" > "$tmp"
     else
         yq -p toml -o toml eval-all 'select(fi==0) * select(fi==1)' "$host" "$fragclean" > "$tmp"
     fi
-    if [ "$frag_allow" != "null" ]; then
+    if [ "$mode" = merge ] && [ "$frag_allow" != "null" ]; then
         union="$(jq -cn --argjson a "$host_allow" --argjson b "$frag_allow" '($a + $b) | unique')"
         ALLOW_JSON="$union" yq -p toml -o toml -i '.permission.allow = (strenv(ALLOW_JSON) | from_json)' "$tmp"
     fi
     # An empty merge of an empty host would yield an empty file; that is valid.
-    yq -p toml -o json '.' "$tmp" >/dev/null 2>&1 || die "merge produced invalid TOML; host left untouched"
+    yq -p toml -o json '.' "$tmp" >/dev/null 2>&1 || die "$mode produced invalid TOML; host left untouched"
     cat "$tmp" > "$host"
 else
     cp "$host" "$tmp"

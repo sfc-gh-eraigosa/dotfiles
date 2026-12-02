@@ -357,13 +357,15 @@ else
   [ -f "${BASE_DIR}/opt/scripts/git/install_gitleaks.sh" ] && "${BASE_DIR}/opt/scripts/git/install_gitleaks.sh" --off
 fi
 
-# herdr agent integrations (`herdr integration install claude|antigravity-cli`):
+# herdr agent integrations (`herdr integration install claude|antigravity-cli|grok`):
 # the hook scripts that report each agent's working/blocked/done state to the
 # herdr sidebar. install_antigravity_skills.sh MERGES its `guards` entry into
 # ~/.gemini/config/hooks.json (agy-parity unit 4), so herdr's entry survives
 # either ordering; running after it just keeps the sequence readable. Only
 # integrations whose agent CLI is present are installed; the binary itself is
-# the deps-phase install.tools.herdr block.
+# the deps-phase install.tools.herdr block. grok is in the default list, but
+# on a full run this step is still above the grok binary, so a missing `grok`
+# is skipped here and installed again after the Grok config block below.
 if gff_on install.tools.herdr-integrations; then
   if [ -f "${BASE_DIR}/opt/scripts/system/install_herdr.sh" ]; then
     echo "Installing herdr agent integrations..."
@@ -956,6 +958,20 @@ if gff_opt_in install.ai.grok; then
 else
   echo "SKIP (gff: install.ai.grok is opt-in and not enabled — gff set install.ai.grok true)"
 fi
+
+# herdr's grok integration is not a marketplace plugin. `herdr integration
+# install grok` writes ~/.grok/hooks/herdr.json and herdr-agent-state.sh so a
+# pane can be resumed with `grok --resume`. The integrations step above runs
+# before this binary exists on a full install.sh, and herdr requires the
+# ~/.grok directory, which the binary install and the config step create.
+# Same flag as the earlier pass. A host with no grok on PATH is skipped
+# inside install_herdr.sh, with no extra work.
+if gff_on install.tools.herdr-integrations; then
+  if [ -f "${BASE_DIR}/opt/scripts/system/install_herdr.sh" ] && command -v grok >/dev/null 2>&1; then
+    echo "Installing herdr's grok integration..."
+    HERDR_INTEGRATIONS=grok "${BASE_DIR}/opt/scripts/system/install_herdr.sh" integrations || echo "WARNING: herdr grok integration reported problems; continuing."
+  fi
+else gff_skip_msg install.tools.herdr-integrations; fi
 
 # Claude settings + hooks are provisioned by install_claude_skills.sh (called
 # above): ~/.claude/settings.json is a host-owned file with the forced subset

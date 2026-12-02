@@ -77,7 +77,7 @@ sets:
         description: Runs the install_herdr.sh block that fetches the herdr (agent terminal workspace) release binary into ~/opt/bin, SHA-256-verified against herdr.dev/latest.json; tracks latest, pin with HERDR_VERSION.
         boolDefault: true
       - path: install.tools.herdr-integrations
-        description: Runs `install_herdr.sh integrations` (config phase) to (re)install herdr's agent-state hooks for the agent CLIs present on the host (claude, antigravity-cli); must follow install_antigravity_skills.sh, which re-renders hooks.json.
+        description: Runs `install_herdr.sh integrations` (config phase) to (re)install herdr's agent-state hooks for the agent CLIs present on the host (claude, antigravity-cli, grok). Grok is not a herdr plugin — `herdr integration install grok` writes ~/.grok/hooks/herdr.json. install.sh runs that id again after the Grok binary and config, because the first pass is still above them on a full run. Must follow install_antigravity_skills.sh, which re-renders hooks.json.
         boolDefault: true
       - path: install.tools.herdr-plugins
         description: Runs `install_herdr.sh plugins` (config phase, after install.runtime.rust and before install.tools.herdr-config) to install each row of ai/herdr/plugins.tsv whose own install.herdr-plugin.<name> flag is on, at its pinned ref; a plugin already at its pin is a no-op. Off skips every plugin install without touching the per-plugin flags.
