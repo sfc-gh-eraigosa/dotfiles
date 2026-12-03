@@ -485,10 +485,11 @@ assert_not_contains "$AOUT" "WARNING — grok plugin enable" "grok: an already-e
 
 # marketplace add already configured, and an empty catalog during update, are
 # quiet. A real update error still warns. stdout keeps the grok text; fleet
-# only scores the WARNING line.
+# only scores the WARNING line. Match the marketplace warning only: this run
+# also executes the rest of sync-plugins, which warns when uvx is absent.
 : > "$GR/log"
 MOUT="$(GROK_STUB_MARKET=1 grok_run)"
-assert_not_contains "$MOUT" "WARNING — " "grok: already-configured add and an empty catalog on update are not warnings"
+assert_not_contains "$MOUT" "WARNING — 'grok plugin marketplace" "grok: already-configured add and an empty catalog on update are not warnings"
 assert_contains "$MOUT" "Marketplace source already configured" "grok: the already-configured note is still printed"
 assert_contains "$MOUT" "Updated marketplace claude-plugins-official" "grok: a catalog that did update is still reported"
 assert_contains "$MOUT" "no installable plugins found" "grok: the empty catalog is still reported"
