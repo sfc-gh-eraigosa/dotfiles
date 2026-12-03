@@ -9,7 +9,7 @@
 
 Provision xAI's Grok Build (`grok`) the way Claude and `agy` are provisioned: installer, config +
 forced subset, guard hooks via an adapter, shared skills, plugins/MCP, shell helpers, `gsl`, Windows
-deploy, all gff-flagged (the three install-level flags are OPT-IN, default off — see spec §10). **Sequential single PR by default**; §6.1 gives the leaf cut if
+deploy, all gff-flagged (the three install-level flags default on as of 2026-12-03, fail-open; they were opt-in from 2026-11-30 — see spec §10). **Sequential single PR by default**; §6.1 gives the leaf cut if
 the operator chooses a breakout. Task 1 is a spike: the docs are silent on eight items the design
 depends on (spec §7), so no dependent task starts before its fixture exists.
 

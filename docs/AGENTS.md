@@ -14,7 +14,7 @@ Reference guides and the repo's objective-driven design system.
 
 ## Reference guides (not objective artifacts)
 
-- [`ai-plugins.md`](./ai-plugins.md) — the Claude/Antigravity plugin catalog + mapping.
+- [`ai-plugins.md`](./ai-plugins.md) — the Claude, Antigravity, and Grok plugin catalog + mapping. Grok is on by default.
 - [`machine-local-overrides.md`](./machine-local-overrides.md) — the `~/.zshrc.local` pattern.
 - [`macos-keys.md`](./macos-keys.md) — the macOS-style keyboard layout on every OS (Linux keyd + GNOME gsettings, Windows AutoHotkey): full key table, why it takes two components on Linux, why terminals need per-app overrides (`Cmd+C` vs SIGINT), the one `keyboard.macos.enabled` kill switch, and recovery/panic-chord instructions. **On by default.**
 - [`claude-code-support.md`](./claude-code-support.md) — supported Claude Code version range, cross-version compatibility rules, and the upgrade-audit runbook.

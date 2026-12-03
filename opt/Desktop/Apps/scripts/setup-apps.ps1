@@ -480,16 +480,16 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
 }
 } else { Write-Host "SKIP (gff: install.windows.apps=false)" }
 
-# [5b/6] Grok Build CLI (native Windows; user-level, no elevation). OPT-IN:
-# Test-GffOptIn is fail-closed, so an unset flag means skip. WSL gets the
-# Linux binary from install.sh (install.ai.grok); this is the Windows host's own.
-if (Test-GffOptIn 'install.windows.grok') {
+# [5b/6] Grok Build CLI (native Windows; user-level, no elevation). On by
+# default: Test-GffOn is fail-open, so only an exact false skips. WSL gets the
+# Linux binary from install.sh (install.tools.grok); this is the Windows host's own.
+if (Test-GffOn 'install.windows.grok') {
     $grokScript = Join-Path $PSScriptRoot 'install-grok.ps1'
     if (Test-Path $grokScript) {
         Write-Host "`n=== [5b/6] Grok Build CLI ===" -ForegroundColor Cyan
         try { & $grokScript } catch { Write-Host "Grok install failed (non-fatal): $_" -ForegroundColor Yellow }
     }
-} else { Write-Host "SKIP (gff: install.windows.grok is opt-in and not enabled)" }
+} else { Write-Host "SKIP (gff: install.windows.grok=false)" }
 
 # [6/6] Windows Terminal configuration
 if (Test-GffOn 'install.windows.terminal-themes') { Configure-Terminal }

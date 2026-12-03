@@ -11,29 +11,30 @@ BASE_DIR="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
 
 # Destinations that receive the synced skills. Antigravity CLI (agy) reads
 # ~/.gemini/config/skills (its global customization root); Claude Code reads
-# ~/.claude/skills. The SKILL.md format is shared between both assistants, so
-# the single discovery pass below links every skill into each one. This is the
-# canonical skill linker for BOTH tools — install_antigravity_skills.sh and
-# install_claude_skills.sh only handle their assistant-specific config now.
+# ~/.claude/skills; Grok Build reads ~/.grok/skills when install.ai.grok is on
+# (the default). The SKILL.md format is shared, so the single discovery pass
+# below links every skill into each destination. install_antigravity_skills.sh,
+# install_claude_skills.sh, and install_grok_skills.sh handle assistant-specific
+# config; this script owns the skill links.
 SKILLS_DESTS=("${HOME}/.gemini/config/skills" "${HOME}/.claude/skills")
 # Grok Build reads ~/.grok/skills (same SKILL.md format; it also scans
 # ~/.claude/skills by default and dedupes by name, so a skill linked in both
-# places is harmless). Gated by the OPT-IN gff flag install.ai.grok (default off).
+# places is harmless). On by default with install.ai.grok; an exact false skips it.
 # shellcheck source=../../lib/gff.sh
 [ -f "$BASE_DIR/opt/lib/gff.sh" ] && . "$BASE_DIR/opt/lib/gff.sh"
-# OPT-IN (gff_opt_in, fail-closed): an unset flag or a missing gff means no ~/.grok.
-if type gff_opt_in >/dev/null 2>&1 && gff_opt_in install.ai.grok; then
+# Fail-open: missing gff, or any value but exact false, links ~/.grok/skills.
+if ! type gff_on >/dev/null 2>&1 || gff_on install.ai.grok; then
     SKILLS_DESTS+=("${HOME}/.grok/skills")
 fi
 
 show_help() {
     echo "Usage: sync-skills [FLAGS]"
     echo ""
-    echo "Synchronizes agent skills from the dotfiles repository into both"
+    echo "Synchronizes agent skills from the dotfiles repository into"
     # shellcheck disable=SC2088 # literal tilde paths shown in help text, not meant to expand
     echo "~/.gemini/config/skills (Antigravity CLI), ~/.claude/skills (Claude Code) and"
     # shellcheck disable=SC2088 # literal tilde path shown in help text, not meant to expand
-    echo "~/.grok/skills (Grok Build; only when gff install.ai.grok is enabled)."
+    echo "~/.grok/skills (Grok Build; skipped when gff install.ai.grok is false)."
     echo ""
     echo "Flags:"
     echo "  --build     Build associated binaries (gss, tmux-mgr, wol, gsl) while syncing."

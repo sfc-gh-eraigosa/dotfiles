@@ -10,7 +10,7 @@
 #                               ~/.claude/settings.json, matched on the command
 #                               or URL in the installed plugin's .mcp.json)
 #   ai.connectors.claude-ai=false  disableClaudeAiConnectors: true
-#   install.ai.grok (OPT-IN, default off) must be true for any grok work; then
+#   install.ai.grok=false       skips Grok entirely (the flag defaults on); then
 #   ai.grok.plugins=false       skips the Grok Build section entirely. Otherwise the
 #                               same ai.plugin.<name> / ai.mcp.<server> flags apply to
 #                               grok: plugin disable, and the server name added to
@@ -502,13 +502,14 @@ grok_marketplace_cmd() {
     echo "sync-plugins: WARNING — 'grok plugin marketplace $*' failed (rc=$rc); continuing." >&2
 }
 
-# Grok is OPT-IN: nothing below runs unless install.ai.grok is exactly true
-# (gff_opt_in, fail-closed), then ai.grok.plugins (default on) narrows it.
-grok_enabled() { gff_opt_in install.ai.grok; }
+# Grok is on by default. install.ai.grok=false skips it (gff_on, fail-open).
+# ai.grok.plugins (default on) narrows it further.
+grok_enabled() { gff_on install.ai.grok; }
 
 sync_grok() {
     if ! grok_enabled; then
-        echo "sync-plugins: grok is opt-in and not enabled (gff set install.ai.grok true); skipping Grok plugins."
+        gff_skip_msg install.ai.grok
+        echo "sync-plugins: skipping Grok plugins."
         return 0
     fi
     if ! gff_on ai.grok.plugins; then

@@ -137,7 +137,7 @@ value, and `agent complete` reads it.
 
 ## 📊 `gsl` — know what your agent is costing you
 
-> A powerline status line for Claude Code and Antigravity CLI: git state, model,
+> A powerline status line for Claude Code, Antigravity CLI, and Grok Build: git state, model,
 > context burn, and rate limits at a glance.
 
 **The problem.** Mid-session you cannot answer the two questions that matter
@@ -262,6 +262,7 @@ PATH                      TYPE   VALUE   LAYER          DESCRIPTION
 install.ai.antigravity    bool   true    repo-live      Runs the Antigravity blocks.
 install.ai.claude         bool   true    user-snapshot  Claude CLI setup
 install.ai.claude         bool   true    repo-live      Runs the Claude Code blocks.
+install.ai.grok           bool   true    repo-live      Runs the Grok Build blocks.
 
 $ gff set install.ai.claude false
 $ eval "$(gff export --format shell)"     # GFF_INSTALL_AI_CLAUDE=false

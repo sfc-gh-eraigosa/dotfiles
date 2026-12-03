@@ -11,7 +11,7 @@
 shape as Claude Code and Antigravity (`agy`): one `install.sh` run installs the binary, wires the
 safety/privacy guards, shared skills, plugins and MCP servers, the shell helpers and the `gsl`
 status line, on **every platform we run**: Raspberry Pi, NVIDIA Jetson, DGX Spark (all aarch64
-Linux), macOS, WSL2 and native Windows. Every part is behind a **gff flag** (the three install-level flags are opt-in, default off — see §10).
+Linux), macOS, WSL2 and native Windows. Every part is behind a **gff flag** (the three install-level flags default on, fail-open; `gff set … false` skips — see §10).
 
 ## 2. Use cases
 
@@ -159,11 +159,17 @@ Reality, observed on a real grok 1.0.92 (aarch64) and from the user guide it shi
 | herdr integration for grok was out of scope | `install.sh` runs `herdr integration install grok` after the binary and `~/.grok` exist | herdr ships that integration (`HERDR_INTEGRATIONS` includes `grok`). It is a SessionStart hook, not a row in `ai/herdr/plugins.tsv`. |
 
 **Default OFF (operator decision, 2026-11-30):** `install.tools.grok`, `install.ai.grok` and
-`install.windows.grok` are `boolDefault: false`, gated with the fail-closed `gff_opt_in` / `Test-GffOptIn`
-(unset flag, missing `gff`, or any value but exactly `true` skips). The sync-skills `~/.grok/skills`
-link and the grok section of sync-plugins follow `install.ai.grok`; `ai.grok.*` sub-flags stay default
-on inside it. This supersedes the "every flag default on" goal in §1 and §4 F9: the feature ships
-dark, and the owner enables and tests it per host (`gff set install.ai.grok true`).
+`install.windows.grok` were `boolDefault: false`, gated with the fail-closed `gff_opt_in` / `Test-GffOptIn`
+(unset flag, missing `gff`, or any value but exactly `true` skipped). The feature shipped dark so the
+owner could enable and test it per host (`gff set install.ai.grok true`).
+
+**Default ON (operator decision, 2026-12-03):** those three flags are `boolDefault: true`, gated with
+the fail-open `gff_on` / `Test-GffOn` (only an exact `false` skips; an unset flag or a missing `gff`
+installs grok). `gff set install.tools.grok false`, `gff set install.ai.grok false`, or
+`gff set install.windows.grok false` still skips that part. The sync-skills `~/.grok/skills` link and
+the grok section of sync-plugins follow `install.ai.grok`; `ai.grok.*` sub-flags stay default on
+inside it. This restores the "every flag default on" goal in §1 for the install-level flags. Hosts
+that already set a flag keep that value.
 
 Known gaps, stated rather than hidden: native-Windows config (only the binary is installed there);
 the Windows script is **unexecuted** (no PowerShell on the build host); the gsl fixture is

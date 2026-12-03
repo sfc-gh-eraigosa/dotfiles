@@ -45,15 +45,15 @@ assert_eq "$(tr -cd '{' < "$PS" | wc -c | tr -d ' ')" "$(tr -cd '}' < "$PS" | wc
 assert_eq "$(tr -cd '(' < "$PS" | wc -c | tr -d ' ')" "$(tr -cd ')' < "$PS" | wc -c | tr -d ' ')" "parentheses balance"
 
 # --- wiring ---------------------------------------------------------------
-assert_grep "setup-apps gates the step on install.windows.grok, OPT-IN (fail-closed)" "Test-GffOptIn 'install.windows.grok'" "$SETUP"
-assert_grep_negative "…not with the fail-open gate" "Test-GffOn 'install.windows.grok'" "$SETUP"
+assert_grep "setup-apps gates the step on install.windows.grok (fail-open, default on)" "Test-GffOn 'install.windows.grok'" "$SETUP"
+assert_grep_negative "…not with the fail-closed gate" "Test-GffOptIn 'install.windows.grok'" "$SETUP"
 assert_grep "a missing gff lib still defines a fail-closed Test-GffOptIn" 'function Test-GffOptIn\(\[string\]\$Key\) \{ return \$false \}' "$SETUP"
-assert_grep "setup-apps prints the skip message" 'SKIP \(gff: install.windows.grok is opt-in and not enabled\)' "$SETUP"
+assert_grep "setup-apps prints the skip message" 'SKIP \(gff: install.windows.grok=false\)' "$SETUP"
 assert_grep "setup-apps calls the script" "install-grok.ps1" "$SETUP"
 assert_grep "a grok failure is non-fatal to the rest of setup" 'Grok install failed \(non-fatal\)' "$SETUP"
 # the flag must be in the namespace the WSLENV bridge carries
 assert_grep "flag is in the GFF_INSTALL_WINDOWS_* namespace the WSLENV bridge exports" 'path: install\.windows\.grok$' "$REPO/.github/gff/features.yaml"
-assert_eq "$(grep -A4 'path: install.windows.grok$' "$REPO/.github/gff/features.yaml" | grep -c 'boolDefault: false')" "1" "install.windows.grok defaults OFF (opt-in)"
+assert_eq "$(grep -A4 'path: install.windows.grok$' "$REPO/.github/gff/features.yaml" | grep -c 'boolDefault: true')" "1" "install.windows.grok defaults ON"
 assert_grep "bridge exports GFF_INSTALL_WINDOWS_*" 'GFF_INSTALL_WINDOWS_' "$REPO/opt/bin/install_windows.sh"
 assert_grep_negative "no stale install.ai.grok-windows flag name anywhere in code" 'install\.ai\.grok-windows' "$REPO/.github/gff/features.yaml"
 

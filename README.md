@@ -3,12 +3,14 @@
 [![Docker Image CI](https://github.com/sfc-gh-eraigosa/dotfiles/actions/workflows/docker-image.yml/badge.svg)](https://github.com/sfc-gh-eraigosa/dotfiles/actions/workflows/docker-image.yml)
 [![Antigravity CLI](https://img.shields.io/badge/Antigravity_CLI-1.0.16-blue)](https://antigravity.google)
 [![Claude Code](https://img.shields.io/badge/Claude_Code-supported-orange)](https://claude.com/claude-code)
+[![Grok Build](https://img.shields.io/badge/Grok_Build-supported-black)](https://x.ai)
 
 An agent-first development environment for macOS and Linux.
 
 Two things live here: a **shared context and safety layer** that lets
-[Antigravity CLI](https://antigravity.google) (`agy`) and
-[Claude Code](https://claude.com/claude-code) work from the same skills, hooks,
+[Antigravity CLI](https://antigravity.google) (`agy`),
+[Claude Code](https://claude.com/claude-code), and
+[Grok Build](https://x.ai) (`grok`) work from the same skills, hooks,
 and rules — and **[the SDK](sdk/README.md)**, a set of small Go tools that make
 letting an agent actually *do* things survivable.
 
@@ -48,26 +50,30 @@ git clone https://github.com/sfc-gh-eraigosa/dotfiles.git ~/git/dotfiles
 The installer is **interactive** — prompts are front-loaded, but on Windows/WSL
 the Desktop deploy runs at the end, so stay nearby. It symlinks core configs
 (`.zshrc`, `.tmux.conf`, …) into `$HOME`, initializes `nvm`/`pyenv`/`goenv`/`rbenv`,
-builds the SDK binaries into `~/opt/bin/`, and installs both assistants
-pre-loaded with the shared skills.
+builds the SDK binaries into `~/opt/bin/`, and installs Antigravity CLI,
+Claude Code, and Grok Build, pre-loaded with the shared skills. A host that
+wants Grok left out sets `gff set install.tools.grok false` and
+`gff set install.ai.grok false` before that run.
 
 ---
 
 ## 🤖 Agent Configuration
 
-Both assistants read the **same** skills, hooks, and progressive context — write
-a skill once, use it in either.
+Antigravity CLI, Claude Code, and Grok Build read the **same** skills, hooks,
+and progressive context — write a skill once, use it in any of them.
 
-- **Shared skills** — every `SKILL.md` is linked into both assistants by `sync-skills`. [ai/skills/](ai/skills/AGENTS.md)
+- **Shared skills** — every `SKILL.md` is linked into all three by `sync-skills` (`~/.claude/skills`, `~/.gemini/config/skills`, `~/.grok/skills`). The Grok link is skipped when `install.ai.grok` is false. [ai/skills/](ai/skills/AGENTS.md)
+- **Grok Build** — binary, forced config, guard hooks, and the gsl status line. On by default. [ai/grok/](ai/grok/AGENTS.md)
 - **Safety hooks** — the same guard scripts block `rm -rf *` and gate `gss push`. [ai/hooks/](ai/hooks/)
-- **Agent teams** — specialized personas installed as native subagents. [ai/teams/](ai/teams/AGENTS.md)
+- **Agent teams** — specialized personas installed as native subagents for Claude, Antigravity, and Ollama. [ai/teams/](ai/teams/AGENTS.md)
 - **Declarative plugins** — extensions defined in code, auto-synced. [docs/ai-plugins.md](docs/ai-plugins.md)
-- **Progressive context** — `AGENTS.md` at each level (`CLAUDE.md` is a symlink to it).
+- **Progressive context** — `AGENTS.md` at each level (`CLAUDE.md` is a symlink to it). Grok reads both.
 
-**Choosing between them:** Claude Code for long-context multi-file refactors and
+**Choosing among them:** Claude Code for long-context multi-file refactors and
 slash-command workflows; Antigravity for fast tool-call loops and repos with
-`.agents/` config. Either works headless in a tmux pane. You can switch
-mid-project — they read the same context.
+`.agents/` config; Grok Build for the same shared context in the `grok` terminal
+UI. Any of them works headless in a tmux pane, and a skill written once is
+available in each.
 
 ---
 

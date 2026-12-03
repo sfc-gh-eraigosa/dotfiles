@@ -935,31 +935,27 @@ if gff_on install.ai.claude; then
   fi
 else gff_skip_msg install.ai.claude; fi
 
-# install Grok Build CLI. OPT-IN (gff_opt_in: an unset flag or a missing gff export
-# means skip — `gff set install.tools.grok true`). xAI's installer with the shell-rc edit switched off;
-# Linux incl. Pi/Jetson/Spark, macOS, WSL). A deps-phase step (a downloaded CLI,
-# so a cached Docker layer): install.tools.grok. Configuration is install.ai.grok
-# below; native Windows is install.windows.grok via the Desktop deploy. A failed install never aborts the bootstrap.
-if gff_opt_in install.tools.grok; then
+# install Grok Build CLI. On by default (gff_on: only an exact false skips).
+# xAI's installer with the shell-rc edit switched off; Linux incl. Pi/Jetson/Spark,
+# macOS, WSL. A deps-phase step (a downloaded CLI, so a cached Docker layer):
+# install.tools.grok. Configuration is install.ai.grok below; native Windows is
+# install.windows.grok via the Desktop deploy. A failed install never aborts the bootstrap.
+if gff_on install.tools.grok; then
   if [ -f "${BASE_DIR}/opt/scripts/system/grok_install.sh" ]; then
     echo "Installing Grok Build CLI..."
     "${BASE_DIR}/opt/scripts/system/grok_install.sh" || echo "WARNING: Grok Build install reported problems; continuing."
   fi
-else
-  echo "SKIP (gff: install.tools.grok is opt-in and not enabled — gff set install.tools.grok true)"
-fi
+else gff_skip_msg install.tools.grok; fi
 
 # Grok Build Configuration (config.toml forced subset, guard hooks, commands,
 # gsl status-line shim, aliases). Runs AFTER yq (install.tools.yq) and the binary
 # install: the forced merge needs yq, and xAI's installer writes its own [cli]
 # table first. sync-skills (earlier) links the skills.
-if gff_opt_in install.ai.grok; then
+if gff_on install.ai.grok; then
   if [ -f "${BASE_DIR}/opt/scripts/system/install_grok_skills.sh" ]; then
     "${BASE_DIR}/opt/scripts/system/install_grok_skills.sh" || echo "WARNING: Grok Build configuration reported problems; continuing."
   fi
-else
-  echo "SKIP (gff: install.ai.grok is opt-in and not enabled — gff set install.ai.grok true)"
-fi
+else gff_skip_msg install.ai.grok; fi
 
 # Second pass: `herdr integration install grok` writes ~/.grok/hooks/herdr.json
 # so a pane can resume with `grok --resume`. The integrations block above is

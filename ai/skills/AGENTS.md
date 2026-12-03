@@ -1,9 +1,10 @@
 # ai/skills — shared agent skills
 
 This directory holds **generic agent skills** (each a folder with a `SKILL.md`) that drive
-**both** Claude Code and Antigravity CLI (`agy`). `opt/scripts/system/sync-skills.sh` discovers every
+Claude Code, Antigravity CLI (`agy`), and Grok Build (`grok`). `opt/scripts/system/sync-skills.sh` discovers every
 `SKILL.md` here (and under `src/<tool>/`, `sdk/<tool>/skill/`) and links it into
-`~/.claude/skills` and `~/.gemini/config/skills` — edit once, benefit twice.
+`~/.claude/skills`, `~/.gemini/config/skills`, and `~/.grok/skills` — edit once, use it in each.
+The Grok destination is the default and is skipped when `install.ai.grok` is false.
 
 ## Anatomy of a skill folder
 

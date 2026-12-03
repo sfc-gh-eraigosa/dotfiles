@@ -1,6 +1,6 @@
 # AI-First Infrastructure
 
-This directory serves as the control plane for the repository's **AI-assisted engineering environment**. It contains the configuration, safety policies, and declarative manifests that empower both **Claude Code** and **Antigravity CLI** (`agy`) to work effectively and safely in this workspace.
+This directory serves as the control plane for the repository's **AI-assisted engineering environment**. It contains the configuration, safety policies, and declarative manifests that empower **Claude Code**, **Antigravity CLI** (`agy`), and **Grok Build** (`grok`) to work effectively and safely in this workspace.
 
 ## 🛠️ Unified Capabilities
 
@@ -10,13 +10,13 @@ This repository bridges the gap between different AI assistants by providing a s
 We manage AI assistant extensions (Claude Plugins and Antigravity plugins) as code. 
 - **Source of Truth**: [`ai/plugins.yaml`](./plugins.yaml) defines which plugins are installed and enabled.
 - **Auto-Provisioning**: `install.sh` automatically synchronizes these plugins using the `sync-plugins` engine.
-- **Cross-Platform**: Every entry in the manifest can define both a Claude-native plugin and an Antigravity plugin source (`agy plugin install <source>`).
+- **Cross-Platform**: Every entry in the manifest can define a Claude-native plugin, an Antigravity plugin source (`agy plugin install <source>`), and a Grok plugin id. Grok is on by default and uses the Claude id except where a row has no `grok:` block (`karpathy-skills`).
 - **See also**: [docs/ai-plugins.md](../docs/ai-plugins.md) for the full catalog and mapping.
 
 ### 🧠 Shared Skills (`ai/skills/` & `src/`)
 Agents in this repo are trained with specialized "skills" — instructions for complex workflows like Git management (`gss`), Tmux orchestration (`tmux-mgr`), and SSH discovery.
 - **Architecture**: Skills are authored as `SKILL.md` files once.
-- **Linking**: The `sync-skills` command symlinks these files into the native skill directories for both Claude (`~/.claude/skills`) and Antigravity (`~/.gemini/config/skills`).
+- **Linking**: The `sync-skills` command symlinks these files into the native skill directories for Claude (`~/.claude/skills`), Antigravity (`~/.gemini/config/skills`), and Grok Build (`~/.grok/skills`, skipped when `install.ai.grok` is false).
 - **Discovery**: Check the `skills/` subdirectory (or `~/.gemini/config/skills`) to see what's available.
 
 ### 🛡️ Safety & Policies
@@ -37,7 +37,7 @@ We enforce identical security boundaries across all assistants:
 | [`hooks/`](./hooks/) | Unified agent hooks (safety, privacy) shared across CLIs. |
 | [`claude/`](./claude/) | Claude Code settings, slash commands, and hook templates. |
 | [`antigravity/`](./antigravity/) | Antigravity CLI aliases, hooks template, and sanity checks. |
-| [`grok/`](./grok/) | Grok Build CLI (`grok`) aliases, forced config fragments, hook wiring, gsl shim, and sanity check. |
+| [`grok/`](./grok/) | Grok Build CLI (`grok`) aliases, forced config fragments, hook wiring, gsl shim, and sanity check. Installed by default (`install.tools.grok`, `install.ai.grok`, `install.windows.grok`). |
 | [`skills/`](./skills/) | Repository-wide agent skills (linked via `sync-skills`). |
 | [`plugins.yaml`](./plugins.yaml) | Declarative manifest for assistant extensions. |
 

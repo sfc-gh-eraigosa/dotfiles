@@ -21,7 +21,8 @@ mk() {
     bash "$BASE/opt/scripts/system/install_grok_skills.sh" >/dev/null 2>&1
     export PATH="$TOOLDIRS:/usr/bin:/bin"
 }
-# grok is OPT-IN: a host that enabled it has both flags true
+# The cases below force both flags on so a host export of false cannot leak.
+# The last case unsets them: default-on means a missing binary fails.
 export GFF_INSTALL_TOOLS_GROK=true GFF_INSTALL_AI_GROK=true
 run() { bash "$SANITY" >"$H/out.log" 2>&1; }
 
@@ -65,7 +66,7 @@ rm -rf "$H"
 mk; rm -rf "$H/.grok/bin" "$H/.grok/hooks" "$H/.grok/commands" "$H/.grok/skills" "$H/.grok/statusline.sh" "$H/.config"
 GFF_INSTALL_TOOLS_GROK=false GFF_INSTALL_AI_GROK=false run; rc=$?
 assert_eq "$rc" "0" "both flags off: nothing is checked, nothing fails"
-assert_in_subshell "…and says what it skipped" "grep -q 'install.tools.grok is opt-in' '$H/out.log' && grep -q 'install.ai.grok is opt-in' '$H/out.log'"
+assert_in_subshell "…and says what it skipped" "grep -q 'SKIP: install.tools.grok=false' '$H/out.log' && grep -q 'SKIP: install.ai.grok=false' '$H/out.log'"
 rm -rf "$H"
 
 mk; rm -rf "$H/.grok/bin"
@@ -78,11 +79,11 @@ GFF_INSTALL_TOOLS_GROK=false GFF_INSTALL_AI_GROK=true run; rc=$?
 assert_eq "$([ "$rc" -ne 0 ] && echo fail)" "fail" "binary flag off does not excuse missing configuration"
 rm -rf "$H"
 
-# default: the flags are unset (grok is opt-in) => everything is SKIPPED and the check passes, even with nothing installed
+# default: the flags are unset (grok is on) => the check runs, and nothing installed fails
 mk; rm -rf "$H/.grok" "$H/.config"
 ( unset GFF_INSTALL_TOOLS_GROK GFF_INSTALL_AI_GROK; run ); rc=$?
-assert_eq "$rc" "0" "flags unset (default off): nothing installed is not a failure"
-assert_in_subshell "…and it says grok is opt-in" "grep -q 'is opt-in and not enabled' '$H/out.log'"
+assert_eq "$([ "$rc" -ne 0 ] && echo fail)" "fail" "flags unset (default on): a missing binary fails"
+assert_in_subshell "…naming the missing CLI" "grep -q 'FAIL: grok CLI not found' '$H/out.log'"
 rm -rf "$H"
 
 _test_report
