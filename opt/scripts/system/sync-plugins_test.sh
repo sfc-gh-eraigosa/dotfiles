@@ -406,15 +406,16 @@ rm -rf "$MCP_ROOT" "$MCP_FAKE"
 # ---------------------------------------------------------------------------
 # Grok Build (grok:) — manifest, dry-run, signed-in / signed-out, flags
 # ---------------------------------------------------------------------------
-# Grok is OPT-IN (install.ai.grok, default off): nothing for grok unless it is exactly true.
-GDEF="$(bash "$SYNC" --dry-run 2>&1)"
-assert_not_contains "$GDEF" "DRY-RUN: grok" "grok: default (flag unset) plans nothing for grok"
-assert_contains "$GDEF" "grok is opt-in and not enabled" "grok: default says it is opt-in and how to enable it"
+# Grok is on by default (gff_on): an unset flag plans the grok installs.
+# Only an exact false skips. Any other value, including "yes", still runs.
+GDEF="$(env -u GFF_INSTALL_AI_GROK bash "$SYNC" --dry-run 2>&1)"
+assert_contains "$GDEF" "DRY-RUN: grok plugin marketplace add anthropics/claude-plugins-official" "grok: default (flag unset) plans the marketplace add"
 assert_contains "$GDEF" "DRY-RUN: claude plugin install superpowers@claude-plugins-official" "grok: default leaves the claude section alone"
 GFALSE="$(GFF_INSTALL_AI_GROK=false bash "$SYNC" --dry-run 2>&1)"
 assert_not_contains "$GFALSE" "DRY-RUN: grok" "grok: install.ai.grok=false plans nothing for grok"
+assert_contains "$GFALSE" "SKIP (gff: install.ai.grok=false)" "grok: install.ai.grok=false says why"
 GYES="$(GFF_INSTALL_AI_GROK=yes bash "$SYNC" --dry-run 2>&1)"
-assert_not_contains "$GYES" "DRY-RUN: grok" "grok: only the exact value 'true' enables it (fail-closed)"
+assert_contains "$GYES" "DRY-RUN: grok plugin marketplace add anthropics/claude-plugins-official" "grok: a value other than false still enables it (fail-open)"
 export GFF_INSTALL_AI_GROK=true   # the rest of this section tests grok ENABLED
 GOUT="$(bash "$SYNC" --dry-run 2>&1)"
 assert_contains "$GOUT" "DRY-RUN: grok plugin marketplace add anthropics/claude-plugins-official" "grok: adds the official marketplace"

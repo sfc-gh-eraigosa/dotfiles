@@ -29,7 +29,7 @@ TMP_HOME="$(mktemp -d)"
 trap 'rm -rf "$TMP_HOME"' EXIT
 
 # Run the script with sandboxed HOME. Suppress output, but capture exit.
-if HOME="$TMP_HOME" bash "$SCRIPT" >/dev/null 2>&1; then
+if env -u GFF_INSTALL_AI_GROK HOME="$TMP_HOME" bash "$SCRIPT" >/dev/null 2>&1; then
     echo "PASS: sync-skills.sh runs cleanly with sandboxed HOME"
     PASS=$((PASS + 1))
 else
@@ -74,9 +74,8 @@ assert_grep "sync-skills.sh uses \$HOME (not hardcoded /home/wenlock)" \
     'SKILLS_DESTS=\("\$\{HOME\}/\.gemini/config/skills"[[:space:]]+"\$\{HOME\}/\.claude/skills"' \
     "$SCRIPT"
 
-# === 7. Grok Build destination: OPT-IN (gff install.ai.grok, default OFF) ===
-assert_eq "$([ -e "${TMP_HOME}/.grok" ] && echo present || echo absent)" "absent" \
-    "default (flag unset): no ~/.grok/skills — grok is opt-in"
+# === 7. Grok Build destination: on by default (gff install.ai.grok) ===
+assert_file_exists "${TMP_HOME}/.grok/skills" "default (flag unset): ~/.grok/skills is created"
 assert_file_exists "${TMP_HOME}/.claude/skills" "default: the other assistants are still synced"
 
 TMP_HOME2="$(mktemp -d)"
@@ -100,7 +99,7 @@ assert_eq "$([ -e "${TMP_HOME3}/.grok" ] && echo present || echo absent)" "absen
 rm -rf "$TMP_HOME3"
 TMP_HOME4="$(mktemp -d)"
 GFF_INSTALL_AI_GROK=yes HOME="$TMP_HOME4" bash "$SCRIPT" >/dev/null 2>&1
-assert_eq "$([ -e "${TMP_HOME4}/.grok" ] && echo present || echo absent)" "absent" "only the exact value 'true' enables it (fail-closed)"
+assert_file_exists "${TMP_HOME4}/.grok/skills" "a value other than false still links ~/.grok/skills (fail-open)"
 rm -rf "$TMP_HOME4"
 
 _test_report

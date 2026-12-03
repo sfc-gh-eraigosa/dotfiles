@@ -1,6 +1,6 @@
 # Dotfiles Repository
 
-Welcome to the dotfiles repository. This file serves as the entry point for agent-based discovery of the tools, configurations, and workflows contained within this repo. It is read by both **Antigravity CLI** (`agy`, as `AGENTS.md`) and **Claude Code** (as `CLAUDE.md` — a symlink to this file).
+Welcome to the dotfiles repository. This file serves as the entry point for agent-based discovery of the tools, configurations, and workflows contained within this repo. It is read by **Antigravity CLI** (`agy`, as `AGENTS.md`), **Claude Code** (as `CLAUDE.md` — a symlink to this file), and **Grok Build** (`grok` reads both).
 
 ## Repository Structure
 
@@ -16,11 +16,11 @@ Welcome to the dotfiles repository. This file serves as the entry point for agen
 - `tools/`: Pinned build modules for repo tooling (today `tools/security`: the `gosec` + `govulncheck` that `make security` and the Security Scan CI job run). [See tools/AGENTS.md](./tools/AGENTS.md).
 - `archive/`: Retired-but-kept artifacts (not wired into install). [See archive/AGENTS.md](./archive/AGENTS.md) for the inventory and restore instructions.
 - `ai/hooks/`: Unified agent hooks (safety, privacy) shared across CLIs.
-- `ai/skills/`: Shared agent skills (each a `SKILL.md` folder) linked into Claude + Antigravity by `sync-skills`; each should ship an `evals/evals.json` validated by `make skill-evals`. [See ai/skills/AGENTS.md](./ai/skills/AGENTS.md).
+- `ai/skills/`: Shared agent skills (each a `SKILL.md` folder) linked into Claude, Antigravity, and Grok Build by `sync-skills` (`~/.grok/skills` is skipped when `install.ai.grok` is false); each should ship an `evals/evals.json` validated by `make skill-evals`. [See ai/skills/AGENTS.md](./ai/skills/AGENTS.md).
 - [`ai/antigravity/`](./ai/antigravity/AGENTS.md): Antigravity CLI (`agy`) aliases, hook-wiring template, and sanity-check scripts.
-- [`ai/grok/`](./ai/grok/AGENTS.md): Grok Build CLI (`grok`, xAI) — aliases, forced config subset, guard-hook wiring, gsl shim, sanity check; the opt-in (default off) gff flags `install.tools.grok` / `install.ai.grok` / `install.windows.grok`, and the `ai.grok.*` sub-flags.
+- [`ai/grok/`](./ai/grok/AGENTS.md): Grok Build CLI (`grok`, xAI) — aliases, forced config subset, guard-hook wiring, gsl shim, sanity check; the default-on gff flags `install.tools.grok` / `install.ai.grok` / `install.windows.grok` (an exact `false` skips one), and the `ai.grok.*` sub-flags.
 - `ai/claude/`: Claude-specific commands, settings, and hook templates.
-- `ai/plugins.yaml`: Declarative manifest of the Claude Code plugins this repo installs/enables (ensure-only via `sync-plugins`). See [docs/ai-plugins.md](./docs/ai-plugins.md) for the plugin summary, first-usage examples, and the Antigravity plugin path.
+- `ai/plugins.yaml`: Declarative manifest of the plugins this repo installs/enables for Claude Code, Antigravity, and Grok Build (ensure-only via `sync-plugins`). See [docs/ai-plugins.md](./docs/ai-plugins.md) for the plugin summary, first-usage examples, and the per-assistant install path.
 - `ai/teams/`: Specialized agent teams installed as native subagents for Claude, Antigravity, and Ollama. Personas declare an abstract `tier:` resolved via `model-map.yaml`; `install_ai_teams.sh` emits each tool's format and `/team` routes tasks to the right team/member. [See ai/teams/AGENTS.md](./ai/teams/AGENTS.md).
 - `docs/`: Repository documentation. **Objective-driven design work — issues, `gss` draft PRs, new features/skills/CLIs/services — starts in [`docs/mbo/`](./docs/mbo/AGENTS.md)**: the Management-By-Objective `design → spec → plan` pipeline, per-task skill routing, and the objective tracker (`docs/mbo/index.md`). [See docs/AGENTS.md](./docs/AGENTS.md).
 
@@ -30,7 +30,7 @@ Welcome to the dotfiles repository. This file serves as the entry point for agen
 - **Configuration**: Shell profiles and aliases are maintained in `opt/profiles/`.
 - **Progressive Loading**: Only read subdirectory `AGENTS.md` (or `CLAUDE.md` — same file) when specifically needing information about that section, to conserve context.
 - **AGENTS.md + CLAUDE.md in every documented directory**: Whenever a new directory is added that contains tools, scripts, or documentation worth describing to AI agents, create a `AGENTS.md` in that directory and a `CLAUDE.md -> AGENTS.md` symlink alongside it (`ln -s AGENTS.md CLAUDE.md`). This ensures both Antigravity CLI and Claude Code can navigate the repo from any subdirectory. The symlink keeps both agents in sync from a single source file. Add a link to the new `AGENTS.md` in this root file's Repository Structure section.
-- **Skills are shared**: any `SKILL.md` under `src/` (e.g. `src/ssh-host-finder/SKILL.md`, `src/wispr-flow-debug/SKILL.md`, or a tool's `src/<tool>/skill/`) drives both assistants — `sync-skills` discovers every `SKILL.md` and links it into `~/.claude/skills` and `~/.gemini/config/skills`. Edit once, benefit twice.
+- **Skills are shared**: any `SKILL.md` under `src/` (e.g. `src/ssh-host-finder/SKILL.md`, `src/wispr-flow-debug/SKILL.md`, or a tool's `src/<tool>/skill/`) drives Claude Code, Antigravity, and Grok Build — `sync-skills` discovers every `SKILL.md` and links it into `~/.claude/skills`, `~/.gemini/config/skills`, and `~/.grok/skills` (the last is skipped when `install.ai.grok` is false). Edit once, use it in each.
 - **Skills should ship evals**: a skill folder should carry an `evals/evals.json` (the `skill-creator` format — `{ "skill_name", "evals": [ { "id", "prompt", "expected_output" } ] }`) capturing its trigger/behavior cases. `make skill-evals` (→ `opt/scripts/system/skill-eval.sh --check`) deterministically validates every skill's corpus and reports a **SKIP** for any skill folder that has none — no model calls, CI-safe. Behavioral grading (with-skill vs baseline accuracy) is the on-demand `skill-creator` loop, not this gate. See [`ai/skills/AGENTS.md`](./ai/skills/AGENTS.md).
 
 ## Asking the User (blocking questions must be colorized)

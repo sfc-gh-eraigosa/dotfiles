@@ -3,8 +3,8 @@
   Install or update the native Windows Grok Build CLI (grok.exe, xAI).
 
 .DESCRIPTION
-  User-level (no elevation). Called from setup-apps.ps1 behind the OPT-IN gff flag
-  install.windows.grok (default off); safe to run standalone and to re-run.
+  User-level (no elevation). Called from setup-apps.ps1 behind the gff flag
+  install.windows.grok (on by default; an exact false skips it); safe to re-run.
 
   - Runs xAI's installer (https://x.ai/cli/install.ps1) from a DOWNLOADED FILE,
     never evaluated straight off the network, so what ran is on disk if
@@ -13,7 +13,7 @@
     older than the stable channel's version (a tiny version-pointer fetch).
   - Adds %USERPROFILE%\.grok\bin to the USER PATH (xAI's installer only prints a
     note) — user scope only, idempotent, never rewrites other entries.
-  - WSL gets the Linux binary from install.sh (install.ai.grok), not from here.
+  - WSL gets the Linux binary from install.sh (install.tools.grok), not from here.
   - Native-Windows grok CONFIG (guard hooks, status line, permission rules) is not
     provisioned by this script: the guards are bash scripts and Windows runs
     them through Git Bash — a follow-up once that path is verified.
