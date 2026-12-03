@@ -33,8 +33,10 @@ Plugins are git-source based, installed via `agy plugin install <source>`. Legac
 ### Grok Build (`grok`) — opt-in
 Off by default. Enable per host with `gff set install.ai.grok true` (and `install.tools.grok true` for the binary); until then `sync-plugins` skips the whole grok section with a note.
 
-Grok reads **Claude marketplaces** (`.claude-plugin/` indexes), so each non-synced plugin row carries a
-`grok: { plugin: <id> }` block next to its `claude:` block and both marketplaces carry a `grok:` source.
+Grok reads **Claude marketplaces** (`.claude-plugin/` indexes). A non-synced plugin Grok can install has a
+`grok: { plugin: <id> }` block next to its `claude:` block, and that marketplace has a `grok:` source.
+`karpathy-skills` does not: Grok reports that catalog has no installable plugins, and that failure makes
+`grok plugin marketplace update` exit 1 for the catalogs that did update. Claude still installs it.
 `sync-plugins` runs `grok plugin marketplace add`, then per row `install <id> --trust` (without `--trust`
 grok stops at a trust prompt), `enable`, `update`. Account-synced rows (`<name>@synced`) are Claude-only.
 - **Needs a signed-in grok.** Every `grok plugin ...` verb refuses to run signed out, so sync-plugins skips

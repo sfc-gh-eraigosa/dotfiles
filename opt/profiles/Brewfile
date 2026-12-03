@@ -8,10 +8,9 @@
 #       now lives in opt/profiles/packages.tsv and is installed by `pkg-install`
 #       (pkg-install-brew on macOS). This Brewfile holds only macOS-specific
 #       extras: work tools, GUI casks, taps, and build libraries.
-# Helpers
-tap 'github/bootstrap'
-tap 'nektos/tap'
-tap 'hashicorp/tap'
+# No tap line unless a formula below comes from that tap. github/bootstrap,
+# nektos/tap, and hashicorp/tap were unused. brew skips github/bootstrap as
+# untrusted, and that tap still ships a stale kind formula.
 
 # for cortext
 # podman's formula is arm64-only (`depends_on arch: :arm64`); on an Intel Mac

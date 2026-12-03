@@ -44,6 +44,7 @@ assert_eq() {
 OUT="$(bash "$SYNC" --dry-run 2>&1)"
 
 assert_contains "$OUT" "DRY-RUN: claude plugin marketplace add anthropics/claude-plugins-official" "adds the official marketplace"
+assert_contains "$OUT" "DRY-RUN: claude plugin marketplace add forrestchang/andrej-karpathy-skills" "adds the karpathy marketplace for claude"
 assert_contains "$OUT" "DRY-RUN: claude plugin install superpowers@claude-plugins-official" "installs superpowers"
 assert_contains "$OUT" "DRY-RUN: claude plugin install mcp-apps@claude-plugins-official" "installs mcp-apps"
 
@@ -417,9 +418,10 @@ assert_not_contains "$GYES" "DRY-RUN: grok" "grok: only the exact value 'true' e
 export GFF_INSTALL_AI_GROK=true   # the rest of this section tests grok ENABLED
 GOUT="$(bash "$SYNC" --dry-run 2>&1)"
 assert_contains "$GOUT" "DRY-RUN: grok plugin marketplace add anthropics/claude-plugins-official" "grok: adds the official marketplace"
-assert_contains "$GOUT" "DRY-RUN: grok plugin marketplace add forrestchang/andrej-karpathy-skills" "grok: adds the karpathy marketplace"
+assert_not_contains "$GOUT" "grok plugin marketplace add forrestchang/andrej-karpathy-skills" "grok: does not add the karpathy marketplace"
+assert_not_contains "$GOUT" "grok plugin install andrej-karpathy-skills@karpathy-skills" "grok: does not install the skills-only karpathy plugin"
 assert_contains "$GOUT" "DRY-RUN: grok plugin install superpowers@claude-plugins-official --trust" "grok: installs superpowers with --trust (no trust prompt)"
-assert_eq "$(printf '%s' "$GOUT" | grep -c 'DRY-RUN: grok plugin install ')" "13" "grok: plans install for the 13 non-synced plugins"
+assert_eq "$(printf '%s' "$GOUT" | grep -c 'DRY-RUN: grok plugin install ')" "12" "grok: plans install for the 12 non-synced plugins"
 assert_not_contains "$GOUT" "grok plugin install pdf-viewer@synced" "grok: never installs account-synced (Claude-only) plugins"
 assert_not_contains "$GOUT" "grok plugin disable" "grok: disables nothing while every flag is on"
 GOFF="$(GFF_AI_GROK_PLUGINS=false bash "$SYNC" --dry-run 2>&1)"
@@ -440,6 +442,23 @@ if [ "${GROK_STUB_SIGNED_IN:-1}" != "1" ]; then
     exit 1
 fi
 [ "$1 $2" = "plugin enable" ] && [ "${GROK_STUB_ALREADY:-0}" = "1" ] && { echo "plugin already enabled" >&2; exit 1; }
+if [ "${GROK_STUB_MARKET:-0}" = "1" ]; then
+    case "$*" in
+        "plugin marketplace add "*)
+            echo "Marketplace source already configured: https://github.com/example/${3}.git" >&2
+            exit 1
+            ;;
+        "plugin marketplace update")
+            echo "Updated marketplace claude-plugins-official: 1 plugins indexed"
+            echo "karpathy-skills: no installable plugins found" >&2
+            exit 1
+            ;;
+    esac
+fi
+if [ "${GROK_STUB_MARKET_FAIL:-0}" = "1" ] && [ "$*" = "plugin marketplace update" ]; then
+    echo "Error: marketplace update exploded" >&2
+    exit 1
+fi
 exit 0
 STUB
 printf '#!/usr/bin/env bash\nexit 0\n' > "$GBIN/claude"; cp "$GBIN/claude" "$GBIN/agy"; chmod +x "$GBIN/grok" "$GBIN/claude" "$GBIN/agy"
@@ -463,6 +482,20 @@ assert_not_contains "$IOUT" "WARNING — grok" "grok signed in: no warnings on a
 : > "$GR/log"
 AOUT="$(GROK_STUB_ALREADY=1 grok_run)"
 assert_not_contains "$AOUT" "WARNING — grok plugin enable" "grok: an already-enabled plugin is not a warning"
+
+# marketplace add already configured, and an empty catalog during update, are
+# quiet. A real update error still warns. stdout keeps the grok text; fleet
+# only scores the WARNING line. Match the marketplace warning only: this run
+# also executes the rest of sync-plugins, which warns when uvx is absent.
+: > "$GR/log"
+MOUT="$(GROK_STUB_MARKET=1 grok_run)"
+assert_not_contains "$MOUT" "WARNING — 'grok plugin marketplace" "grok: already-configured add and an empty catalog on update are not warnings"
+assert_contains "$MOUT" "Marketplace source already configured" "grok: the already-configured note is still printed"
+assert_contains "$MOUT" "Updated marketplace claude-plugins-official" "grok: a catalog that did update is still reported"
+assert_contains "$MOUT" "no installable plugins found" "grok: the empty catalog is still reported"
+: > "$GR/log"
+FOUT="$(GROK_STUB_MARKET_FAIL=1 grok_run)"
+assert_contains "$FOUT" "WARNING — 'grok plugin marketplace update' failed" "grok: a real marketplace update failure still warns"
 
 # MCP flags -> disabled_mcp_servers in config.toml (works signed out)
 printf '# host\ndisabled_mcp_servers = ["mine"]\n\n[ui]\ntheme = "dark"\n' > "$GR/config.toml"
