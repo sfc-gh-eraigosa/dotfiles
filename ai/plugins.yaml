@@ -40,7 +40,9 @@ marketplaces:
     grok: anthropics/claude-plugins-official     # arg to `grok plugin marketplace add` (grok reads .claude-plugin/ indexes)
   karpathy-skills:
     claude: forrestchang/andrej-karpathy-skills  # arg to `claude plugin marketplace add`
-    grok: forrestchang/andrej-karpathy-skills    # arg to `grok plugin marketplace add`
+    # No grok source. Grok reports this skills-only catalog has no installable
+    # plugins, and that one line makes `grok plugin marketplace update` exit 1
+    # for the catalogs that did update.
 
 plugins:
   - name: superpowers
@@ -104,10 +106,10 @@ plugins:
     antigravity: { source: https://github.com/gemini-cli-extensions/mcp-toolbox }
   # Andrej Karpathy's behavioral guidelines (CLAUDE.md-style). Claude-only;
   # marketplace 'karpathy-skills' = forrestchang/andrej-karpathy-skills.
+  # Grok cannot install it (no installable plugin in that catalog).
   - name: andrej-karpathy-skills
     enabled: true
     claude: { plugin: andrej-karpathy-skills@karpathy-skills }
-    grok: { plugin: andrej-karpathy-skills@karpathy-skills }
 
   # --- Synced from the claude.ai account (`<name>@synced`) ---------------
   # Not installed by sync-plugins: listed so each one has its gff flag.

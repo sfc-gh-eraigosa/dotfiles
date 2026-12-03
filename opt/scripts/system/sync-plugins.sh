@@ -470,6 +470,38 @@ grok_plugin_cmd() {
     fi
 }
 
+# grok_marketplace_cmd <add|update> [args...] — non-interactive marketplace ops.
+# grok exits 1 when the source is already configured, and `marketplace update`
+# exits 1 when one catalog has no installable plugins even though the others
+# updated. Those are not failures. Print them on stdout: fleet counts every
+# stderr line it cannot classify as a warning, so a no-op must not warn.
+grok_marketplace_cmd() {
+    local out rc=0 rest
+    if [ "$DRY_RUN" = "1" ]; then
+        echo "DRY-RUN: grok plugin marketplace $*"
+        return 0
+    fi
+    echo "+ grok plugin marketplace $*"
+    out="$("${GUARD[@]+"${GUARD[@]}"}" grok plugin marketplace "$@" </dev/null 2>&1)" || rc=$?
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+        [ -n "$out" ] && printf '%s\n' "$out" >&2
+        echo "sync-plugins: WARNING — 'grok plugin marketplace $*' timed out after ${CMD_TIMEOUT}s; continuing." >&2
+        return 0
+    fi
+    if [ "$rc" -eq 0 ]; then
+        [ -n "$out" ] && printf '%s\n' "$out"
+        return 0
+    fi
+    rest="$(printf '%s\n' "$out" | grep -viE 'already configured|no installable plugins found' || true)"
+    if printf '%s\n' "$out" | grep -qiE 'already configured|no installable plugins found' \
+        && ! printf '%s\n' "$rest" | grep -qiE 'error:|^error|failed|fatal'; then
+        [ -n "$out" ] && printf '%s\n' "$out"
+        return 0
+    fi
+    [ -n "$out" ] && printf '%s\n' "$out" >&2
+    echo "sync-plugins: WARNING — 'grok plugin marketplace $*' failed (rc=$rc); continuing." >&2
+}
+
 # Grok is OPT-IN: nothing below runs unless install.ai.grok is exactly true
 # (gff_opt_in, fail-closed), then ai.grok.plugins (default on) narrows it.
 grok_enabled() { gff_opt_in install.ai.grok; }
@@ -495,9 +527,9 @@ sync_grok() {
     fi
     while IFS= read -r src; do
         { [ -z "$src" ] || [ "$src" = "null" ]; } && continue
-        run grok plugin marketplace add "$src"
+        grok_marketplace_cmd add "$src"
     done < <(yq '.marketplaces[] | select(.grok != null) | .grok' "$MANIFEST")
-    run grok plugin marketplace update
+    grok_marketplace_cmd update
     while IFS='|' read -r name plugin; do
         { [ -z "$plugin" ] || [ "$plugin" = "null" ]; } && continue
         if ! gff_on "ai.plugin.$name"; then
