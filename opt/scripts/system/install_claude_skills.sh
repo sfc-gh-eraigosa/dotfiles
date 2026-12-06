@@ -36,6 +36,8 @@ cleanup_broken_links() {
 SETTINGS_DEST="$CLAUDE_HOME/settings.json"
 SETTINGS_TEMPLATE="$BASE_DIR/ai/claude/settings.json.template"
 SETTINGS_FORCED="$BASE_DIR/ai/claude/settings.forced.json"
+# Preferences filled where the host has no value, on every run (host wins).
+SETTINGS_DEFAULTS="$BASE_DIR/ai/claude/settings.defaults.json"
 APPLY_FORCED="$BASE_DIR/opt/scripts/system/apply-forced-settings.sh"
 # Back up a pre-existing real host settings.json ONCE before we first mutate it,
 # so a host's pre-migration config is always recoverable (.bak is not churned on
@@ -65,6 +67,10 @@ fi
 if [ ! -f "$SETTINGS_DEST" ] && [ -f "$SETTINGS_TEMPLATE" ]; then
     echo "  Seeding ~/.claude/settings.json from template (first run)"
     cp "$SETTINGS_TEMPLATE" "$SETTINGS_DEST"
+fi
+if [ -f "$SETTINGS_DEST" ] && [ -f "$SETTINGS_DEFAULTS" ] && command -v jq > /dev/null 2>&1; then
+    echo "  Filling preference defaults the host has not set (settings.defaults.json)"
+    bash "$APPLY_FORCED" --defaults "$SETTINGS_DEST" "$SETTINGS_DEFAULTS"
 fi
 if [ -f "$SETTINGS_DEST" ] && [ -f "$SETTINGS_FORCED" ]; then
     if command -v jq > /dev/null 2>&1; then

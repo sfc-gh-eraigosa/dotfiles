@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
 # apply-forced-settings.sh <host_settings.json> <forced.json>
+# apply-forced-settings.sh --defaults <host_settings.json> <defaults.json>
+#
+# --defaults reverses the precedence: the file fills only what the host lacks
+# ($defaults * $host, so every host value wins, nested ones included). It is how
+# a preference reaches hosts provisioned before it was added, without taking a
+# host's own choice away (settings.defaults.json).
 #
 # Deep-merge the repo's "forced" (immutable) settings subset over a host-owned
 # settings file, in place. Forced fields win; every undeclared host field is
@@ -12,6 +18,8 @@
 # the right operand (the forced file). Fails loud (non-zero) and leaves the host
 # file untouched if either input is missing or not valid JSON.
 set -euo pipefail
+mode=forced
+if [ "${1:-}" = "--defaults" ]; then mode=defaults; shift; fi
 
 host="${1:-}"
 forced="${2:-}"
@@ -29,6 +37,13 @@ jq -e . "$forced" >/dev/null 2>&1 || die "forced settings is not valid JSON: $fo
 # succeeds, so a jq error never leaves a half-written/clobbered settings file.
 tmp="$(mktemp "${TMPDIR:-/tmp}/forced-settings.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
+if [ "$mode" = defaults ]; then
+    if jq -s '(.[1] | with_entries(select(.key | startswith("_") | not))) * .[0]' "$host" "$forced" > "$tmp" && [ -s "$tmp" ]; then
+        cat "$tmp" > "$host"
+        exit 0
+    fi
+    die "defaults merge failed; host file left unchanged: $host"
+fi
 # Merge rules:
 #   - Drop top-level doc keys (leading underscore, e.g. "_comment") from the
 #     forced document — they are self-documentation, not live config.

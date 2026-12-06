@@ -38,8 +38,10 @@ floor makes unnecessary. When auditing a new release, update "Latest verified" +
    ignored for them. Provision them via `~/.claude/settings.json` (this repo's job).
 7. **The forced subset stays minimal**: `apply-forced-settings.sh` replaces only
    `hooks`, `statusLine`, `permissions.deny`, `permissions.ask` (and unions
-   `permissions.allow`). New always-enforced surfaces go there; per-host defaults go in
-   `settings.json.template`; everything else is host-owned.
+   `permissions.allow`). New always-enforced surfaces go there. Preferences every host
+   should get go in `settings.defaults.json`, filled on every run only where the host has
+   no value (`apply-forced-settings.sh --defaults`: the host always wins). First-run-only
+   keys go in `settings.json.template`; everything else is host-owned.
 
 ## Behavioral deltas inside the current range (no config surface, but affects workflows)
 
@@ -79,5 +81,6 @@ Run this whenever a floor/latest host changes, or on demand ("bring the config c
 | 2026-08-08 | `isolatePeerMachines: true` (approval gate for cross-machine SendMessage via Remote Control) | `settings.json.template` | v2.1.224-verified (ignored below) | adopted |
 | 2026-08-08 | Inert `sandbox` block: `enabled: false` + `credentials.files` deny for `~/.ssh`, `~/.aws`, `~/.gnupg`; `network.strictAllowlist` pre-set | `settings.json.template` | v2.1.221 (ignored below) | parked (flip `enabled` per host; populate `allowedDomains` first, and mind gss paths — `~/.config/gss` must stay readable) |
 | 2026-08-08 | Version probe in `remote-claude-session` skill — the `--remote-control` flag needs ≥v2.1.154 (all fleet hosts OK), `/rc` slash command ≥v2.1.196, `claude remote-control` server mode ≥v2.1.200 | `ai/skills/remote-claude-session/SKILL.md` | v2.1.154 | adopted |
+| 2026-12-05 | `settings.defaults.json`: notification, remote-control, feedback-draft, workflow-warning, autocompact and theme preferences filled on every install run where a host lacks them | `settings.defaults.json` | keys unknown to older versions are ignored | adopted |
 | 2026-08-08 | Plugin source `sha`/`ref` pinning noted as supply-chain hardening candidate for `sync-plugins` | `ai/plugins.yaml` comment | v2.1.224-verified | candidate |
 | 2026-08-08 | `skillListingMaxDescChars` noted — caps per-skill description tokens in every session; pairs with the frontmatter-compression follow-up in the [progressive-disclosure design](./mbo/designs/2026-08-07-progressive-disclosure.md) | — | v2.1.224-verified | candidate |

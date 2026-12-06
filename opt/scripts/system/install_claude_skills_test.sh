@@ -38,6 +38,8 @@ assert_file_exists "$A/.claude/hooks/privacy_guard.sh" "privacy_guard copied int
 assert_in_subshell "hooks are real files, not symlinks" \
     "[ -f '$A/.claude/hooks/safety_guard.sh' ] && [ ! -L '$A/.claude/hooks/safety_guard.sh' ]"
 assert_in_subshell "copied hook is executable" "[ -x '$A/.claude/hooks/safety_guard.sh' ]"
+assert_eq "$(jq -r '.theme' "$A/.claude/settings.json")" "light" "fresh host gets the template theme"
+assert_eq "$(jq -r '.inputNeededNotifEnabled' "$A/.claude/settings.json")" "true" "fresh host gets settings.defaults.json preferences"
 assert_in_subshell "settings.json is a real file, not a symlink" \
     "[ -f '$A/.claude/settings.json' ] && [ ! -L '$A/.claude/settings.json' ]"
 assert_eq "$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$A/.claude/settings.json")" \
@@ -74,6 +76,7 @@ JSON
 run_install "$B"
 assert_eq "$(jq -r '.enabledPlugins."custom@x"' "$B/.claude/settings.json")" "true" "host enabledPlugins preserved"
 assert_eq "$(jq -r '.theme' "$B/.claude/settings.json")" "myCustomTheme" "host theme preserved"
+assert_eq "$(jq -r '.remoteControlAtStartup' "$B/.claude/settings.json")" "true" "settings.defaults.json fills a preference an existing host lacks"
 assert_eq "$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$B/.claude/settings.json")" \
     '$HOME/.claude/hooks/safety_guard.sh' "stale repo-internal hook path reconciled"
 assert_grep_negative "no repo-internal path after merge" "git/dotfiles" "$B/.claude/settings.json"
