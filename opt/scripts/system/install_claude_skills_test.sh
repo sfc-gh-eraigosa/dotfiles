@@ -38,7 +38,7 @@ assert_file_exists "$A/.claude/hooks/privacy_guard.sh" "privacy_guard copied int
 assert_in_subshell "hooks are real files, not symlinks" \
     "[ -f '$A/.claude/hooks/safety_guard.sh' ] && [ ! -L '$A/.claude/hooks/safety_guard.sh' ]"
 assert_in_subshell "copied hook is executable" "[ -x '$A/.claude/hooks/safety_guard.sh' ]"
-assert_eq "$(jq -r '.theme' "$A/.claude/settings.json")" "light" "fresh host gets the template theme"
+assert_eq "$(jq -r '.theme' "$A/.claude/settings.json")" "auto" "fresh host gets the template theme"
 assert_eq "$(jq -r '.inputNeededNotifEnabled' "$A/.claude/settings.json")" "true" "fresh host gets settings.defaults.json preferences"
 assert_in_subshell "settings.json is a real file, not a symlink" \
     "[ -f '$A/.claude/settings.json' ] && [ ! -L '$A/.claude/settings.json' ]"

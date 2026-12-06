@@ -100,7 +100,7 @@
     "command": "bash ~/.claude/statusline-command.sh"
   },
   "skipDangerousModePermissionPrompt": true,
-  "theme": "light",
+  "theme": "auto",
   "editorMode": "vim",
   "skipAutoPermissionPrompt": true
 }
