@@ -1,0 +1,18 @@
+{
+  "_comment": "Preference defaults, filled on EVERY install run into ~/.claude/settings.json where the host has no value (apply-forced-settings.sh --defaults): a host that already chose keeps its choice. Use for preferences that should reach hosts provisioned before they were added; security wiring goes in settings.forced.json, first-run-only keys in settings.json.template. Never add model (see the template comment), enabledPlugins/extraKnownMarketplaces (host-owned) or autoMode.environment (written per repo). remoteControlAtStartup ships only with isolatePeerMachines (the cross-machine SendMessage approval gate): never one without the other. A host opts out by setting a value (false), not by deleting the key.",
+  "agentPushNotifEnabled": true,
+  "inputNeededNotifEnabled": true,
+  "remoteControlAtStartup": true,
+  "feedbackDrafts": "off",
+  "clawdFileProgressEnabled": false,
+  "skipWorkflowUsageWarning": true,
+  "modelSettings": {
+    "claude-fable-5-1": {
+      "autoCompactWindow": "auto"
+    },
+    "claude-opus-5-5": {
+      "autoCompactWindow": "auto"
+    }
+  },
+  "isolatePeerMachines": true
+}
