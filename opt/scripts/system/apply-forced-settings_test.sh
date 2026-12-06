@@ -123,4 +123,13 @@ assert_eq "$(jq -r '.modelSettings["claude-fable-5-1"].autoCompactWindow' "$tmp/
 assert_eq "$(jq -r '.enabledPlugins["a@x"]' "$tmp/host8.json")" "true" "--defaults preserves undeclared host keys"
 assert_eq "$(jq -r 'has("_comment")' "$tmp/host8.json")" "false" "--defaults drops doc keys"
 
+
+# --- Case 9: a failed --defaults merge exits non-zero and leaves the host file
+# byte-identical (the guarantee forced mode is held to). ---
+printf '[]\n' > "$tmp/host9.json"
+cp "$tmp/host9.json" "$tmp/host9.orig"
+if bash "$APPLY" --defaults "$tmp/host9.json" "$tmp/defaults8.json" 2>/dev/null; then rc=0; else rc=1; fi
+assert_eq "$rc" "1" "--defaults merge failure exits non-zero"
+assert_eq "$(cmp -s "$tmp/host9.json" "$tmp/host9.orig" && echo same)" "same" "--defaults failure leaves the host file unchanged"
+
 _test_report

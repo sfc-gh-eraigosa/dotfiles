@@ -77,6 +77,7 @@ run_install "$B"
 assert_eq "$(jq -r '.enabledPlugins."custom@x"' "$B/.claude/settings.json")" "true" "host enabledPlugins preserved"
 assert_eq "$(jq -r '.theme' "$B/.claude/settings.json")" "myCustomTheme" "host theme preserved"
 assert_eq "$(jq -r '.remoteControlAtStartup' "$B/.claude/settings.json")" "true" "settings.defaults.json fills a preference an existing host lacks"
+assert_eq "$(jq -r '.isolatePeerMachines' "$B/.claude/settings.json")" "true" "an existing host that gains remoteControlAtStartup also gains isolatePeerMachines"
 assert_eq "$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$B/.claude/settings.json")" \
     '$HOME/.claude/hooks/safety_guard.sh' "stale repo-internal hook path reconciled"
 assert_grep_negative "no repo-internal path after merge" "git/dotfiles" "$B/.claude/settings.json"

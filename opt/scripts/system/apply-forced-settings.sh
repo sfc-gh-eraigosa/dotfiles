@@ -26,7 +26,7 @@ forced="${2:-}"
 
 die() { echo "apply-forced-settings: $*" >&2; exit 1; }
 
-[ -n "$host" ] && [ -n "$forced" ] || die "usage: apply-forced-settings.sh <host.json> <forced.json>"
+[ -n "$host" ] && [ -n "$forced" ] || die "usage: apply-forced-settings.sh [--defaults] <host.json> <forced.json|defaults.json>"
 command -v jq >/dev/null 2>&1 || die "jq is required but not installed"
 [ -f "$host" ]   || die "host settings file not found: $host"
 [ -f "$forced" ] || die "forced settings file not found: $forced"

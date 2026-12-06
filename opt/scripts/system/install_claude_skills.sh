@@ -68,16 +68,23 @@ if [ ! -f "$SETTINGS_DEST" ] && [ -f "$SETTINGS_TEMPLATE" ]; then
     echo "  Seeding ~/.claude/settings.json from template (first run)"
     cp "$SETTINGS_TEMPLATE" "$SETTINGS_DEST"
 fi
-if [ -f "$SETTINGS_DEST" ] && [ -f "$SETTINGS_DEFAULTS" ] && command -v jq > /dev/null 2>&1; then
-    echo "  Filling preference defaults the host has not set (settings.defaults.json)"
-    bash "$APPLY_FORCED" --defaults "$SETTINGS_DEST" "$SETTINGS_DEFAULTS"
-fi
 if [ -f "$SETTINGS_DEST" ] && [ -f "$SETTINGS_FORCED" ]; then
     if command -v jq > /dev/null 2>&1; then
         echo "  Applying forced settings subset (hooks, statusLine, deny/ask)"
         bash "$APPLY_FORCED" "$SETTINGS_DEST" "$SETTINGS_FORCED"
     else
         echo "  WARNING: jq not installed — cannot merge forced settings; hook wiring may be stale" >&2
+    fi
+fi
+# Preferences after the security wiring, and never fatal: a bad defaults file
+# must not stop the forced merge (or anything after it) from running.
+if [ -f "$SETTINGS_DEST" ] && [ -f "$SETTINGS_DEFAULTS" ]; then
+    if command -v jq > /dev/null 2>&1; then
+        echo "  Filling preference defaults the host has not set (settings.defaults.json)"
+        bash "$APPLY_FORCED" --defaults "$SETTINGS_DEST" "$SETTINGS_DEFAULTS" \
+            || echo "  WARNING: preference defaults not applied (settings.defaults.json)" >&2
+    else
+        echo "  WARNING: jq not installed — preference defaults not applied" >&2
     fi
 fi
 
