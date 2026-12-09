@@ -48,7 +48,7 @@ sets:
       - path: install.pkg.brewfile
         description: Runs the macOS brew bundle block for the Brewfile extras including vault-setup.
         boolDefault: true
-      # --- tools (15) ---
+      # --- tools (17) ---
       - path: install.tools.grok
         description: On by default. Runs grok_install.sh, which installs xAI's Grok Build CLI (`grok`) - Raspberry Pi, Jetson, DGX Spark (aarch64 Linux), x86_64 Linux, macOS and WSL - by running xAI's installer from a downloaded file with its shell-rc edit switched off, then health-checking `--version`; falls back to the npm package when the native binary will not run. xAI publishes no checksum for the binary. Re-runs update it only when the stable channel is newer. Deps phase (cached Docker layer). Configuration is install.ai.grok; native Windows is install.windows.grok. `gff set install.tools.grok false` skips it on a host.
         boolDefault: true
@@ -96,6 +96,9 @@ sets:
         boolDefault: true
       - path: install.tools.1password
         description: 'Opt-in. Runs install_1password.sh, which installs the 1Password CLI (op). Linux fetches the release zip 1Password publishes (386/amd64/arm/arm64) into ~/opt/bin and verifies the detached GPG signature inside it against the pinned 1Password signing-key fingerprint, with the key fetched from downloads.1password.com - fail-closed, no gpg or a foreign signature installs nothing. macOS uses the 1password-cli brew cask. Pinned by the versions.tsv 1password-cli row (OP_VERSION overrides). Enable with gff set install.tools.1password true.'
+        boolDefault: false
+      - path: install.tools.sbx
+        description: 'Opt-in. Runs install_sbx.sh, which adds $USER to the kvm group on any Linux host with /dev/kvm (local Docker Sandboxes need it) and, on Ubuntu 24.04/26.04 (amd64/arm64, the Linux distros Docker supports), installs the Docker Sandboxes CLI (sbx) from the versions.tsv-pinned docker/sbx-releases .deb, SHA-256-verified against the digest GitHub records for that asset - fail-closed. Other distros get only the kvm step. sbx and local sandboxes are free incl. commercial use; run sbx login afterwards. Enable with gff set install.tools.sbx true.'
         boolDefault: false
       # --- herdr-plugin (7) --- one flag per row of ai/herdr/plugins.tsv
       - path: install.herdr-plugin.file-viewer
