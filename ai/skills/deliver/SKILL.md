@@ -1,7 +1,8 @@
 ---
 name: deliver
-description: Take a goal from idea to a reviewed, ready-to-merge PR in one pass — design, build (with sub-agents), test, validate, native review, second review, fixes — asking the human only when truly blocked. Use when the user gives a feature or content goal and wants it built and reviewed ("build X", "add a section for Y", "deliver Z"), or types /deliver <goal>. Stops at "ready for review"; /land does merge, ship and verification.
-gff: ai.skill.delivery-workflow
+description: Take a goal from idea to a reviewed, ready-to-merge PR in one pass — design, build (with sub-agents), test, validate, native review, second review, fixes — asking the human only when truly blocked. Use when the user gives a feature or content goal and wants it built and reviewed ("build X", "add a section for Y", "deliver Z"), or types /deliver followed by the goal. Stops at "ready for review"; /land does merge, ship and verification.
+metadata:
+  gff: ai.skill.delivery-workflow
 ---
 
 # deliver — stages 1 to 5 of the workflow
@@ -11,7 +12,7 @@ The workflow has eight stages: **(1) design, (2) build, (3) test, (4) validate,
 shipped, and revert if it is wrong.** `deliver` runs 1 to 5, `land` runs 6 to 8.
 One request to each is the normal path.
 
-**Gate.** `gff enabled ai.skill.delivery-workflow` (exit 1 = the operator turned
+**Gate.** `gff enabled --source com.github.sfc-gh-eraigosa.dotfiles ai.skill.delivery-workflow` (exit 1 = the operator turned
 the workflow off: say so and stop; any other exit, including an unknown key, means on).
 
 ## Ask a human only when
@@ -48,8 +49,8 @@ Never ask "should I proceed?". Never ask a question whose answer is in the repo.
    output, never typed summaries.
 5. **Review.** (a) The native `/code-review high <PR>`, only after the PR exists.
    (b) Verify each finding against the code before acting; fix the real ones.
-   (c) A second review from another model family: the repo's own skill if it has one
-   (the playground has `conductor-second-review`), otherwise a headless `grok -p` or
+   (c) A second review from another model family: the repo's own second-review skill if its
+   `AGENTS.md` names one, otherwise a headless `grok -p` or
    `agy -p` over the diff in prompts small enough to finish. Fix what survives
    verification. (d) The PR body says both reviews ran and what they found
    (`gss feature checkpoint --body-from <file>`). Leave the PR a draft and report.

@@ -1,12 +1,13 @@
 ---
 name: land
-description: Take a reviewed PR from "ready for review" to merged, shipped and verified live, with a revert if the live check fails — stages 6 to 8 of the workflow. Use when the user says "merge it and ship it", "land it", "deploy and validate", or types /land <PR>. Merging and deploying are outward-facing, so it runs only on the user's word for that PR.
-gff: ai.skill.delivery-workflow
+description: Take a reviewed PR from "ready for review" to merged, shipped and verified live, with a revert if the live check fails — stages 6 to 8 of the workflow. Use when the user says "merge it and ship it", "land it", "deploy and validate", or types /land followed by the PR number. Merging and deploying are outward-facing, so it runs only on the user's word for that PR.
+metadata:
+  gff: ai.skill.delivery-workflow
 ---
 
 # land — stages 6 to 8
 
-**Gate.** `gff enabled ai.skill.delivery-workflow` (exit 1 = off: say so and stop).
+**Gate.** `gff enabled --source com.github.sfc-gh-eraigosa.dotfiles ai.skill.delivery-workflow` (exit 1 = off: say so and stop).
 
 Needs a PR that `deliver` finished (both reviews done, findings fixed, evidence in
 the branch, the PR body states the reviews). The user's instruction to merge or ship
@@ -29,14 +30,16 @@ git -C <worktree> fetch && git -C <worktree> status -sb      # behind main? reba
 - Queue it with `gss feature pr --ready --merge`, run from inside the worktree as its
   own command. Never `gh pr merge`, never `gh pr edit`. A draft fails the queue's
   `-draft` condition.
+- If gss refuses for the approval token (`gff get --source com.github.sfc-gh-eraigosa.dotfiles
+  gss.approval-token.enabled` is true), give the operator `git -C <worktree> rev-parse HEAD > ~/.config/gss/approval.token`
+  and wait; never write the token yourself.
 - After a squash-merge, `gss feature merged`; a child PR is rebased with `git rebase
   --onto origin/main <last parent commit>` and `gss feature restack`.
 
 ## 7. Ship
 
 Merging content is not shipping it. Find what serves the change in this repo
-(`AGENTS.md`, or the repo's shipping skill: the playground has `images-ship` for the
-exercises deck) and do it; state in one line which path applies. A deploy is its own
+(`AGENTS.md`, or the repo's own shipping skill, if its `AGENTS.md` names one) and do it; state in one line which path applies. A deploy is its own
 PR with its own evidence entry.
 
 ## 8. Verify what shipped, then trust it

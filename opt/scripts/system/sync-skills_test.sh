@@ -8,6 +8,8 @@
 #
 # Run: bash opt/scripts/system/sync-skills_test.sh
 set -u
+# Tests set GFF_* themselves; never read the host's real gff config.
+export SYNC_SKILLS_GFF_EXPORT=0
 
 SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "${SELF_DIR}/../../.." && pwd)"
@@ -102,14 +104,14 @@ GFF_INSTALL_AI_GROK=yes HOME="$TMP_HOME4" bash "$SCRIPT" >/dev/null 2>&1
 assert_file_exists "${TMP_HOME4}/.grok/skills" "a value other than false still links ~/.grok/skills (fail-open)"
 rm -rf "$TMP_HOME4"
 
-# === 8. gff-gated skills: `gff: <flag>` in SKILL.md frontmatter ===
+# === 8. gff-gated skills: `metadata: gff: <flag>` in SKILL.md frontmatter ===
 # Build a fake repo (script + gff.sh + three fixture skills) so the real
 # skills are not involved; BASE_DIR is derived from the script's own location.
 FAKE="$(mktemp -d)"
 mkdir -p "$FAKE/opt/scripts/system" "$FAKE/opt/lib" "$FAKE/ai/skills/gated" "$FAKE/ai/skills/plain"
 cp "$SCRIPT" "$FAKE/opt/scripts/system/sync-skills.sh"
 cp "$REPO_ROOT/opt/lib/gff.sh" "$FAKE/opt/lib/gff.sh"
-printf -- '---\nname: gated\ndescription: x\ngff: test.skill.gate\n---\nbody\n' > "$FAKE/ai/skills/gated/SKILL.md"
+printf -- '---\nname: gated\ndescription: x\nmetadata:\n  gff: test.skill.gate\n---\nbody\n' > "$FAKE/ai/skills/gated/SKILL.md"
 printf -- '---\nname: plain\ndescription: x\n---\nbody gff: test.skill.gate\n' > "$FAKE/ai/skills/plain/SKILL.md"
 run_fake() { # <home> [VAR=value...]
     local h="$1"; shift
@@ -141,9 +143,36 @@ assert_eq "$(linked "$GH2" gated)" "yes" "flag set to a value other than false: 
 GH3="$(mktemp -d)"; mkdir -p "$GH3/.claude/skills/gated"
 run_fake "$GH3" GFF_TEST_SKILL_GATE=false >/dev/null
 assert_eq "$([ -d "$GH3/.claude/skills/gated" ] && [ ! -L "$GH3/.claude/skills/gated" ] && echo kept)" "kept" "flag false: a non-symlink of the same name is left alone"
+# A link into another checkout's ai/skills tree is removed; an unrelated link is kept.
+GH4="$(mktemp -d)"; mkdir -p "$GH4/other/ai/skills/gated" "$GH4/elsewhere" "$GH4/.claude/skills" "$GH4/.gemini/config/skills"
+ln -s "$GH4/other/ai/skills/gated" "$GH4/.claude/skills/gated"
+ln -s "$GH4/elsewhere" "$GH4/.gemini/config/skills/gated"
+OUT4=$(run_fake "$GH4" GFF_TEST_SKILL_GATE=false)
+assert_eq "$([ -L "$GH4/.claude/skills/gated" ] && echo linked || echo gone)" "gone" "flag false: link into another checkout's ai/skills is removed"
+assert_eq "$([ -L "$GH4/.gemini/config/skills/gated" ] && echo linked || echo gone)" "linked" "flag false: a link to somewhere unrelated is kept"
+case "$OUT4" in *"is still linked"*) echo "PASS: kept link is warned about"; PASS=$((PASS + 1)) ;; *) echo "FAIL: no still-linked warning: $OUT4"; FAIL=$((FAIL + 1)) ;; esac
+# Only a file whose first line is --- has frontmatter; a top-level gff: key is not the gate.
+mkdir -p "$FAKE/ai/skills/nofm" "$FAKE/ai/skills/toplevel"
+printf 'no frontmatter\n---\nmetadata:\n  gff: test.skill.gate\n---\n' > "$FAKE/ai/skills/nofm/SKILL.md"
+printf -- '---\nname: toplevel\ngff: test.skill.gate\n---\n' > "$FAKE/ai/skills/toplevel/SKILL.md"
+GH5="$(mktemp -d)"
+run_fake "$GH5" GFF_TEST_SKILL_GATE=false >/dev/null
+assert_eq "$(linked "$GH5" nofm)" "yes" "flag false: a SKILL.md without frontmatter is never gated"
+assert_eq "$(linked "$GH5" toplevel)" "yes" "flag false: a top-level gff: key (outside metadata) is not the gate"
+# Run by hand (no GFF_* in the environment): the flag is read from gff export.
+STUB="$(mktemp -d)"
+printf '#!/bin/sh\n[ "$1" = export ] && echo "export GFF_TEST_SKILL_GATE=false"\n' > "$STUB/gff"; chmod +x "$STUB/gff"
+GH6="$(mktemp -d)"
+run_fake "$GH6" PATH="$STUB:$PATH" SYNC_SKILLS_GFF_EXPORT=1 >/dev/null
+assert_eq "$(none "$GH6" gated)" "yes" "no GFF_* in env, stub gff exports false: gated skill is not linked"
+assert_eq "$(linked "$GH6" plain)" "yes" "no GFF_* in env, stub gff: plain skill is linked"
+GH7="$(mktemp -d)"
+run_fake "$GH7" PATH="$STUB:$PATH" >/dev/null
+assert_eq "$(linked "$GH7" gated)" "yes" "SYNC_SKILLS_GFF_EXPORT=0 (test default): gff is not consulted"
+rm -rf "$STUB" "$GH4" "$GH5" "$GH6" "$GH7"
 # The real repo's deliver and land carry the gate key.
-assert_grep "deliver SKILL.md carries gff: ai.skill.delivery-workflow" '^gff: ai\.skill\.delivery-workflow$' "${REPO_ROOT}/ai/skills/deliver/SKILL.md"
-assert_grep "land SKILL.md carries gff: ai.skill.delivery-workflow" '^gff: ai\.skill\.delivery-workflow$' "${REPO_ROOT}/ai/skills/land/SKILL.md"
+assert_grep "deliver SKILL.md carries metadata gff: ai.skill.delivery-workflow" '^  gff: ai\.skill\.delivery-workflow$' "${REPO_ROOT}/ai/skills/deliver/SKILL.md"
+assert_grep "land SKILL.md carries metadata gff: ai.skill.delivery-workflow" '^  gff: ai\.skill\.delivery-workflow$' "${REPO_ROOT}/ai/skills/land/SKILL.md"
 rm -rf "$FAKE" "$GH" "$GH2" "$GH3"
 
 _test_report
