@@ -102,4 +102,48 @@ GFF_INSTALL_AI_GROK=yes HOME="$TMP_HOME4" bash "$SCRIPT" >/dev/null 2>&1
 assert_file_exists "${TMP_HOME4}/.grok/skills" "a value other than false still links ~/.grok/skills (fail-open)"
 rm -rf "$TMP_HOME4"
 
+# === 8. gff-gated skills: `gff: <flag>` in SKILL.md frontmatter ===
+# Build a fake repo (script + gff.sh + three fixture skills) so the real
+# skills are not involved; BASE_DIR is derived from the script's own location.
+FAKE="$(mktemp -d)"
+mkdir -p "$FAKE/opt/scripts/system" "$FAKE/opt/lib" "$FAKE/ai/skills/gated" "$FAKE/ai/skills/plain"
+cp "$SCRIPT" "$FAKE/opt/scripts/system/sync-skills.sh"
+cp "$REPO_ROOT/opt/lib/gff.sh" "$FAKE/opt/lib/gff.sh"
+printf -- '---\nname: gated\ndescription: x\ngff: test.skill.gate\n---\nbody\n' > "$FAKE/ai/skills/gated/SKILL.md"
+printf -- '---\nname: plain\ndescription: x\n---\nbody gff: test.skill.gate\n' > "$FAKE/ai/skills/plain/SKILL.md"
+run_fake() { # <home> [VAR=value...]
+    local h="$1"; shift
+    env -u GFF_TEST_SKILL_GATE -u GFF_INSTALL_AI_GROK "$@" HOME="$h" bash "$FAKE/opt/scripts/system/sync-skills.sh" 2>&1
+}
+linked() { [ -L "$1/.claude/skills/$2" ] && [ -L "$1/.gemini/config/skills/$2" ] && [ -L "$1/.grok/skills/$2" ] && echo yes || echo no; }
+none() { [ -e "$1/.claude/skills/$2" ] || [ -L "$1/.claude/skills/$2" ] || [ -e "$1/.gemini/config/skills/$2" ] || [ -L "$1/.gemini/config/skills/$2" ] || [ -L "$1/.grok/skills/$2" ] && echo no || echo yes; }
+
+GH="$(mktemp -d)"
+run_fake "$GH" GFF_TEST_SKILL_GATE=true >/dev/null
+assert_eq "$(linked "$GH" gated)" "yes" "gff flag true: gated skill is linked into all three destinations"
+assert_eq "$(linked "$GH" plain)" "yes" "gff flag true: skill without a gff key is linked"
+OUT=$(run_fake "$GH" GFF_TEST_SKILL_GATE=false)
+assert_eq "$(none "$GH" gated)" "yes" "gff flag exactly false: link removed from all three destinations"
+assert_eq "$(linked "$GH" plain)" "yes" "gff flag false: skill without a gff key is unaffected"
+case "$OUT" in
+    *"Removed gated from"*"Skipping gated"*) echo "PASS: one log line per removal and skip"; PASS=$((PASS + 1)) ;;
+    *) echo "FAIL: missing removal/skip log lines: $OUT"; FAIL=$((FAIL + 1)) ;;
+esac
+GH2="$(mktemp -d)"
+run_fake "$GH2" GFF_TEST_SKILL_GATE=false >/dev/null
+assert_eq "$(none "$GH2" gated)" "yes" "gff flag false on a fresh home: gated skill is not linked"
+assert_eq "$(linked "$GH2" plain)" "yes" "gff flag false on a fresh home: plain skill is linked"
+run_fake "$GH2" >/dev/null
+assert_eq "$(linked "$GH2" gated)" "yes" "flag unset (fail-open): gated skill is linked again"
+run_fake "$GH2" GFF_TEST_SKILL_GATE=0 >/dev/null
+assert_eq "$(linked "$GH2" gated)" "yes" "flag set to a value other than false: skill stays linked"
+# A foreign real directory with the skill's name is never removed.
+GH3="$(mktemp -d)"; mkdir -p "$GH3/.claude/skills/gated"
+run_fake "$GH3" GFF_TEST_SKILL_GATE=false >/dev/null
+assert_eq "$([ -d "$GH3/.claude/skills/gated" ] && [ ! -L "$GH3/.claude/skills/gated" ] && echo kept)" "kept" "flag false: a non-symlink of the same name is left alone"
+# The real repo's deliver and land carry the gate key.
+assert_grep "deliver SKILL.md carries gff: ai.skill.delivery-workflow" '^gff: ai\.skill\.delivery-workflow$' "${REPO_ROOT}/ai/skills/deliver/SKILL.md"
+assert_grep "land SKILL.md carries gff: ai.skill.delivery-workflow" '^gff: ai\.skill\.delivery-workflow$' "${REPO_ROOT}/ai/skills/land/SKILL.md"
+rm -rf "$FAKE" "$GH" "$GH2" "$GH3"
+
 _test_report

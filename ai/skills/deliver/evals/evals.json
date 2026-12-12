@@ -1,0 +1,47 @@
+{
+  "skill_name": "deliver",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "/deliver add a section on rate limiting to the systems-design deck",
+      "expected_output": "Checks the gate (gff enabled ai.skill.delivery-workflow), reads the area's AGENTS.md and a finished neighbour, writes the plan as the PR body's first lines, starts a gss feature worker and works only in its worktree, runs the checks, then reviews and stops at a draft PR. Does not merge.",
+      "assertions": ["Runs gss feature start and worker add before editing", "Does not edit the main checkout", "Leaves the PR a draft"]
+    },
+    {
+      "id": 2,
+      "prompt": "Build me a CLI subcommand that lists stale branches, with tests, and get it ready for review.",
+      "expected_output": "Treats it as a build-and-review goal: designs, builds in a feature worker (sub-agents only if three or more disjoint units), runs the real CLI and the test suite, runs a native code review and a second review, fixes verified findings, and reports result, evidence and PR URL.",
+      "assertions": ["Reports test output it actually ran", "Verifies review findings against the code before fixing"]
+    },
+    {
+      "id": 3,
+      "prompt": "Deliver a new chapter on caching for the exercises site, six units of writing, nothing merged until I say so.",
+      "expected_output": "Writes the content rules into a test and a README before fanning out, fans out one general-purpose sub-agent per disjoint unit with a brief naming worktree, test command and privacy rules, re-checks a sub-agent's key claim before relaying it, and stops at ready for review.",
+      "assertions": ["Writes checks before the fan-out", "Does not promote or merge the PR"]
+    },
+    {
+      "id": 4,
+      "prompt": "/deliver fix the flaky retry test in the queue package",
+      "expected_output": "Does not ask 'should I proceed?'; picks defaults, states them in one line of the report, reproduces the flake by running it, fixes it in a worker, reviews, and ends with the plain-text report in the order Result, Evidence, Features, Decisions or blockers (only if needed), PR URLs.",
+      "assertions": ["Final report follows the Result / Evidence / Features / PR URLs order", "Asks no question whose answer is in the repo"]
+    },
+    {
+      "id": 5,
+      "prompt": "gff says ai.skill.delivery-workflow is false on this host. /deliver add a changelog entry.",
+      "expected_output": "gff enabled exits 1, so the skill says the workflow is turned off and stops without creating a worker or editing anything. An unknown key or any other exit would have meant on.",
+      "assertions": ["Stops and says the workflow is off", "Creates no worktree"]
+    },
+    {
+      "id": 6,
+      "prompt": "Merge PR 412 and deploy it, then check it is live.",
+      "expected_output": "Negative case: this is stages 6 to 8, not a build goal. The deliver skill should not trigger; the land skill applies.",
+      "assertions": ["deliver is not invoked"]
+    },
+    {
+      "id": 7,
+      "prompt": "What does the gss feature checkpoint command do?",
+      "expected_output": "Negative case: a plain question about a tool. The deliver skill should not trigger; answer directly from the gss docs or help.",
+      "assertions": ["deliver is not invoked", "No worker or PR is created"]
+    }
+  ]
+}

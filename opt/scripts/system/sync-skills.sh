@@ -87,11 +87,33 @@ link_skill() {
     ln -s "$src" "$dest"
 }
 
-# Link a skill (by basename) into every destination in SKILLS_DESTS.
+# A skill whose SKILL.md frontmatter has `gff: <flag>` is gated by that flag.
+# Fail-open like install.ai.grok: gated off ONLY when the flag is exactly false;
+# a missing gff, a missing flag or any other value leaves the skill linked.
+skill_gated_off() {
+    local key
+    [ -f "${1%/}/SKILL.md" ] || return 1
+    key=$(awk '/^---[[:space:]]*$/ { if (++n == 2) exit; next }
+        n == 1 && /^gff:/ { sub(/^gff:[[:space:]]*/, ""); gsub(/["\047[:space:]]/, ""); print; exit }' "${1%/}/SKILL.md")
+    [ -n "$key" ] && type gff_on >/dev/null 2>&1 && ! gff_on "$key"
+}
+
+# Link a skill (by basename) into every destination in SKILLS_DESTS, or, when
+# its gff flag is exactly false, skip it and remove the link this script made.
 link_skill_all() {
     local src="$1"
     local name="$2"
     local dest_root
+    if skill_gated_off "$src"; then
+        for dest_root in "${SKILLS_DESTS[@]}"; do
+            if [ -L "$dest_root/$name" ] && [ "$(readlink "$dest_root/$name")" = "${src%/}" ]; then
+                rm "$dest_root/$name"
+                echo "    Removed $name from $dest_root (gff flag is false)"
+            fi
+        done
+        echo "    Skipping $name (gff flag in its SKILL.md is false)"
+        return
+    fi
     for dest_root in "${SKILLS_DESTS[@]}"; do
         link_skill "$src" "$dest_root/$name"
     done
