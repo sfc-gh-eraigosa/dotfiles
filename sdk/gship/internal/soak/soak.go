@@ -38,9 +38,20 @@ func LKGSpecs(c *shipit.Config) []shipit.Signal {
 	return signal.Specs(c)
 }
 
-// RecordLKG takes and stores the reading.
+// ErrBadLKG means a last_known_good command failed: what is live now is not
+// a good state to restore, so nothing is recorded.
+var ErrBadLKG = errors.New("a last_known_good reading failed; not recorded")
+
+// RecordLKG takes and stores the reading. A failing command reading is not
+// a known good state: the readings come back with ErrBadLKG and the file is
+// left as it was.
 func RecordLKG(ctx context.Context, a *app.App, pr int, dir string) (*LKG, error) {
 	l := &LKG{PR: pr, RecordedAt: a.Now().UTC(), Readings: signal.Take(ctx, a.R, LKGSpecs(a.Cfg), a.Root, vars(pr), a.Now)}
+	for _, r := range l.Readings {
+		if r.Ran() && r.Exit != 0 {
+			return l, fmt.Errorf("%w: %s exit %d", ErrBadLKG, r.Name, r.Exit)
+		}
+	}
 	return l, state.WriteJSON(LKGPath(dir), l)
 }
 
@@ -105,22 +116,34 @@ func Start(ctx context.Context, a *app.App, pr int, dir string) (*State, error) 
 	if len(specs) == 0 {
 		return nil, errors.New("no verify signals to soak: add verify.run entries ({name, run}) or verify.base_url with verify.health")
 	}
+	lock, err := state.Acquire(filepath.Join(dir, "soak.lock"), 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Release()
 	s := &State{PR: pr, StartedAt: a.Now().UTC(), Every: a.Cfg.Soak.Every, Total: a.Cfg.Soak.Total, Status: "running", Ticks: []Tick{}}
 	s.First = signal.Take(ctx, a.R, specs, a.Root, vars(pr), a.Now)
-	var err error
+	err = nil
 	if d := signal.Compare(nil, s.First); len(d) > 0 {
 		s.Status = "failed"
 		s.Ticks = append(s.Ticks, Tick{At: s.StartedAt, Readings: s.First, Diffs: d})
 		err = ErrDrift
 	}
 	if werr := state.WriteJSON(Path(dir), s); werr != nil {
-		return s, werr
+		return s, errors.Join(werr, err)
 	}
 	return s, err
 }
 
-// Do runs one re-check and appends it.
+// Do runs one re-check and appends it. The soak completes only when
+// soak.total has passed since the first reading and every re-check it
+// wanted has been taken: re-checks run back to back cannot finish it early.
 func Do(ctx context.Context, a *app.App, pr int, dir string) (*State, *Tick, error) {
+	lock, err := state.Acquire(filepath.Join(dir, "soak.lock"), 10*time.Second)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer lock.Release()
 	s, err := Load(dir)
 	if err != nil {
 		return nil, nil, err
@@ -131,7 +154,10 @@ func Do(ctx context.Context, a *app.App, pr int, dir string) (*State, *Tick, err
 	if s.Status != "running" {
 		return s, nil, fmt.Errorf("soak is %s", s.Status)
 	}
-	lkg, _ := LoadLKG(dir)
+	lkg, err := LoadLKG(dir)
+	if err != nil {
+		return s, nil, fmt.Errorf("last_known_good: %w", err)
+	}
 	t := Tick{At: a.Now().UTC(), Readings: signal.Take(ctx, a.R, signal.Specs(a.Cfg), a.Root, vars(pr), a.Now)}
 	t.Diffs = signal.Compare(s.First, t.Readings)
 	if lkg != nil {
@@ -142,11 +168,11 @@ func Do(ctx context.Context, a *app.App, pr int, dir string) (*State, *Tick, err
 	case len(t.Diffs) > 0:
 		s.Status = "failed"
 		err = ErrDrift
-	case t.At.Sub(s.StartedAt) >= s.Total.D() || len(s.Ticks) >= wantTicks(s):
+	case t.At.Sub(s.StartedAt) >= s.Total.D() && len(s.Ticks) >= wantTicks(s):
 		s.Status = "complete"
 	}
 	if werr := state.WriteJSON(Path(dir), s); werr != nil {
-		return s, &t, werr
+		return s, &t, errors.Join(werr, err)
 	}
 	return s, &t, err
 }

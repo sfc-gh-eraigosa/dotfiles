@@ -32,8 +32,8 @@ func (r *run) rules(ctx context.Context) Result {
 
 	need := c.Review.Human.Required
 	for _, q := range c.Merge.Require {
-		if q.Rule == "approvals" && q.N >= 0 {
-			need = q.N
+		if q.Rule == "approvals" && q.N > need {
+			need = q.N // the stricter of the two rules holds
 		}
 	}
 	got, who, err := r.approvals(ctx, v)
@@ -120,7 +120,7 @@ func (r *run) noP0(ctx context.Context, v *gh.PR, q shipit.Require) (bool, strin
 	if q.Run == "" {
 		return false, "no alert-gate check on this PR and no command given"
 	}
-	cmd := runner.Shell(shipit.Fill(q.Run, map[string]string{"PR": fmt.Sprint(r.pr), "N": fmt.Sprint(r.pr)}))
+	cmd := runner.Shell(shipit.FillShell(q.Run, map[string]string{"PR": fmt.Sprint(r.pr), "N": fmt.Sprint(r.pr)}))
 	cmd.Dir = r.a.Root
 	out, err := r.a.R.Run(ctx, cmd)
 	if err != nil {
@@ -150,13 +150,13 @@ func (r *run) approvals(ctx context.Context, v *gh.PR) (int, []string, error) {
 	var who []string
 	for _, rv := range v.LatestReviews {
 		l := strings.ToLower(rv.Author.Login)
-		if rv.State != "APPROVED" || seen[l] || strings.HasSuffix(l, "[bot]") {
+		if rv.State != "APPROVED" || l == "" || seen[l] || strings.HasSuffix(l, "[bot]") {
 			continue
 		}
 		if l == strings.ToLower(v.Author.Login) && !h.SelfApprove {
 			continue
 		}
-		if len(allowed) > 0 && !allowed[l] {
+		if len(h.Approvers) > 0 && !allowed[l] {
 			continue
 		}
 		seen[l] = true
@@ -210,15 +210,16 @@ func (r *run) shipped(ctx context.Context) Result {
 		label := fmt.Sprintf("rule %d %v (%d paths)", i, rule.Paths, len(fs))
 		switch {
 		case rule.Check != nil && rule.Check.Run != "":
-			cmd := runner.Shell(shipit.Fill(rule.Check.Run, vars))
+			cmd := runner.Shell(shipit.FillShell(rule.Check.Run, vars))
 			cmd.Dir = r.a.Root
 			out, err := r.a.R.Run(ctx, cmd)
 			res.Evidence = append(res.Evidence, runner.Summarize(cmd, out, 3))
 			want := shipit.Fill(rule.Check.Contains, vars)
-			okay := err == nil && out.Exit == 0 && (want == "" || strings.Contains(out.Stdout, want))
+			emptied := rule.Check.Contains != "" && strings.TrimSpace(want) == ""
+			okay := err == nil && !emptied && out.Exit == 0 && (want == "" || strings.Contains(out.Stdout, want))
 			if !okay {
 				res.Status = Fail
-				res.Lines = append(res.Lines, fmt.Sprintf("FAIL %s: check exit %d%s; done means: %s", label, out.Exit, containsNote(want, out.Stdout), done))
+				res.Lines = append(res.Lines, fmt.Sprintf("FAIL %s: check exit %d%s%s; done means: %s", label, out.Exit, containsNote(want, out.Stdout), errNote(err), done))
 			} else {
 				res.Lines = append(res.Lines, strings.TrimSuffix(fmt.Sprintf("ok   %s: check passed; %s", label, done), "; "))
 			}

@@ -106,7 +106,7 @@ func (k *Kit) Threads(pr int, resolved ...bool) {
 		nodes = append(nodes, fmt.Sprintf(`{"isResolved":%v,"isOutdated":false,"path":"f%d.go","comments":{"nodes":[{"author":{"login":"rev"},"body":"x"}]}}`, r, i))
 	}
 	owner, name, _ := strings.Cut(Repo, "/")
-	k.On(GH("api", "graphql", "-f", "query="+gh.ThreadsQuery, "-F", "owner="+owner, "-F", "name="+name, "-F", fmt.Sprintf("number=%d", pr)),
+	k.On(GH("api", "graphql", "-f", "query="+gh.ThreadsQuery, "-f", "owner="+owner, "-f", "name="+name, "-F", fmt.Sprintf("number=%d", pr)),
 		`{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[`+strings.Join(nodes, ",")+`]}}}}}`, 0)
 }
 

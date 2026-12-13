@@ -2,6 +2,7 @@ package shipit
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -44,7 +45,7 @@ func ParseRequire(n *yaml.Node) (Require, error) {
 		switch {
 		case r.Rule == "approvals" && has:
 			v, err := strconv.Atoi(strings.TrimSpace(arg))
-			if err != nil {
+			if err != nil || v < 0 {
 				return r, fmt.Errorf("approvals:%s is not a number", arg)
 			}
 			r.N = v
@@ -125,7 +126,7 @@ func (p *Percent) UnmarshalYAML(n *yaml.Node) error {
 	s := strings.TrimSpace(n.Value)
 	pct := strings.HasSuffix(s, "%")
 	v, err := strconv.ParseFloat(strings.TrimSuffix(s, "%"), 64)
-	if err != nil {
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
 		return fmt.Errorf("line %d: %q is not a percent", n.Line, n.Value)
 	}
 	if pct || v > 1 {

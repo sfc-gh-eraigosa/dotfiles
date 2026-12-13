@@ -79,12 +79,33 @@ func templateRegex(tmpl string) (*regexp.Regexp, []string) {
 	return regexp.MustCompile(b.String()), names
 }
 
-// Fill substitutes captured values into another template (record.path).
+// Fill substitutes captured values into another template (record.path), in
+// one pass.
 func Fill(tmpl string, vars map[string]string) string {
-	for k, v := range vars {
-		tmpl = strings.ReplaceAll(tmpl, "<"+k+">", v)
+	return placeholder.ReplaceAllStringFunc(tmpl, func(m string) string {
+		if v, ok := vars[m[1:len(m)-1]]; ok {
+			return v
+		}
+		return m
+	})
+}
+
+// Within joins rel under root and refuses a result outside root: an
+// absolute path, or one that climbs out with "..". It is the one check
+// every evidence, state and record path passes before gship writes there.
+func Within(root, rel string) (string, error) {
+	if rel == "" || filepath.IsAbs(rel) || strings.HasPrefix(filepath.ToSlash(rel), "/") {
+		return "", fmt.Errorf("path %q must be relative to the repo root", rel)
 	}
-	return tmpl
+	p := filepath.Join(root, filepath.FromSlash(rel))
+	r, err := filepath.Rel(root, p)
+	if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q leaves the repo root", rel)
+	}
+	if first, _, _ := strings.Cut(filepath.ToSlash(r), "/"); first == ".git" {
+		return "", fmt.Errorf("path %q is inside .git", rel)
+	}
+	return p, nil
 }
 
 // WriteJSON writes v to path atomically (temp file + rename), owner-only.
@@ -110,11 +131,20 @@ func WriteFile(path string, data []byte) error {
 		_ = os.Remove(tmp.Name())
 		return err
 	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmp.Name())
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	return nil
 }
 
 // ReadJSON reads path into v. A missing file returns os.ErrNotExist.
@@ -136,7 +166,8 @@ func AppendLine(path string, line []byte) error {
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(append(line, '\n')); err != nil {
+	buf := make([]byte, 0, len(line)+1)
+	if _, err := f.Write(append(append(buf, line...), '\n')); err != nil {
 		_ = f.Close()
 		return err
 	}
@@ -168,8 +199,9 @@ func Acquire(path string, wait time.Duration) (*Lock, error) {
 			return nil, err
 		}
 		if st, serr := os.Stat(path); serr == nil && time.Since(st.ModTime()) > Stale {
-			_ = os.Remove(path)
-			continue
+			if os.Remove(path) == nil {
+				continue
+			}
 		}
 		if time.Now().After(deadline) {
 			return nil, fmt.Errorf("lock %s is held; try again", path)

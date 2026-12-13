@@ -106,7 +106,7 @@ func TestRefusals(t *testing.T) {
 func TestPresets(t *testing.T) {
 	solo, _, _ := Load([]byte("profile: solo\n"))
 	team, _, _ := Load([]byte("profile: team\n"))
-	if solo.Review.Human.Required != 0 || !solo.Review.Human.SelfApprove || solo.Merge.Who != "author" || solo.Review.Second.Mode != "optional" || solo.Review.Second.Reason == "" {
+	if solo.Review.Human.Required != 0 || !solo.Review.Human.SelfApprove || solo.Merge.Who != "author" || solo.Review.Second.Mode != "required" {
 		t.Fatalf("solo: %+v %+v", solo.Review, solo.Merge)
 	}
 	if team.Review.Human.Required != 1 || team.Review.Human.SelfApprove || !team.Review.Human.Codeowners || team.Merge.Who != "any-maintainer" || team.Review.Second.Mode != "required" {
@@ -133,7 +133,7 @@ func TestPresets(t *testing.T) {
 
 func TestDefaultsAndExtras(t *testing.T) {
 	c, r, err := Load(nil)
-	if err != nil || r.Profile != "custom" || len(r.Findings) != 0 {
+	if err != nil || r.Profile != "solo" || c.Profile != "solo" || len(r.Findings) != 0 || c.Merge.Via != "queue" || c.Models["triage"].Model != "opus" {
 		t.Fatal(err, r)
 	}
 	if c.Soak.Every.D() != 10*time.Minute || c.Soak.Total.D() != 30*time.Minute || c.SoakTicks() != 3 || c.Retry.Max != 2 {

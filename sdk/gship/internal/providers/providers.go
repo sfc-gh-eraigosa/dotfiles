@@ -56,15 +56,24 @@ func Choose(list []shipit.Provider, author string, lookPath func(string) (string
 	af := shipit.NormFamily(author)
 	out := Pick{Author: af}
 	for _, p := range list {
+		p.Command, p.Skill, p.Host = strings.TrimSpace(p.Command), strings.TrimSpace(p.Skill), strings.TrimSpace(p.Host)
 		c := Candidate{Name: p.Name, Family: shipit.NormFamily(p.Family), Provider: p, Via: "command"}
 		if p.Skill != "" && p.Command == "" {
 			c.Via = "skill"
 		}
 		switch {
+		case af == "":
+			c.Reason = "the author's family is unknown, so no provider can be told apart from it"
 		case c.Family == "":
 			c.Reason = "no family configured"
 		case c.Family == af:
 			c.Reason = "same family as the author (" + af + ")"
+		case !shipit.SafeName(p.Name):
+			c.Reason = "name " + p.Name + " is not a safe file name"
+		case c.Via == "command" && p.Command == "":
+			c.Reason = "no command or skill configured"
+		case p.Host != "" && strings.HasPrefix(p.Host, "-"):
+			c.Reason = "host " + p.Host + " starts with a dash"
 		case c.Via == "skill":
 			c.Usable, c.Reason = true, "skill "+p.Skill+" (run by the agent; not probed)"
 		case p.Host != "":

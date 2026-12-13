@@ -179,7 +179,11 @@ func (r *run) reviews(ctx context.Context, rep *Report) Result {
 	if err1 != nil || err2 != nil {
 		return fail("reviews", fmt.Sprintf("unreadable review record: %v %v", err1, err2))
 	}
-	g := review.Gate(r.a.Cfg, native, second, review.AuthorFamily(r.a.Cfg, r.o.Author))
+	v, err := r.pull(ctx)
+	if err != nil {
+		return fail("reviews", "cannot read the PR head the reviews must cover: "+err.Error())
+	}
+	g := review.Gate(r.a.Cfg, native, second, r.o.Author, v.HeadRefOid)
 	for _, l := range g.Lines {
 		rep.BodyLines = append(rep.BodyLines, strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(l, "ok"), "FAIL")))
 	}
@@ -224,6 +228,9 @@ func (r *run) ci(ctx context.Context) Result {
 // list known (gh pr checks --required), a red or pending check outside it is
 // named and passed over; without it, every newest check counts.
 func CIVerdict(rollup []gh.Check, required []gh.Required, known bool) (bool, []string) {
+	if known && len(required) == 0 {
+		known = false // an empty required list judges nothing: every check counts
+	}
 	checks := Newest(rollup)
 	if len(checks) == 0 && !known {
 		return false, []string{"no checks reported yet"}
@@ -324,13 +331,13 @@ func (r *run) evidence(ctx context.Context) Result {
 func (r *run) extra(ctx context.Context) Result {
 	res := Result{Gate: "extra", Status: Pass}
 	for _, g := range extras(r.a.Cfg) {
-		cmd := runner.Shell(shipit.Fill(g.Run, map[string]string{"PR": fmt.Sprint(r.pr), "N": fmt.Sprint(r.pr)}))
+		cmd := runner.Shell(shipit.FillShell(g.Run, map[string]string{"PR": fmt.Sprint(r.pr), "N": fmt.Sprint(r.pr)}))
 		cmd.Dir = r.a.Root
 		out, err := r.a.R.Run(ctx, cmd)
 		res.Evidence = append(res.Evidence, runner.Summarize(cmd, out, 3))
 		if err != nil || out.Exit != 0 {
 			res.Status = Fail
-			res.Lines = append(res.Lines, fmt.Sprintf("FAIL %s (exit %d)", g.Name, out.Exit))
+			res.Lines = append(res.Lines, fmt.Sprintf("FAIL %s (exit %d)%s", g.Name, out.Exit, errNote(err)))
 		} else {
 			res.Lines = append(res.Lines, "ok   "+g.Name)
 		}
@@ -356,4 +363,13 @@ func (r *run) soak(ctx context.Context) Result {
 		res.Status = Pass
 	}
 	return res
+}
+
+// errNote names a runner error (the command never ran, or timed out) so a
+// failure line does not read as a plain non-zero exit.
+func errNote(err error) string {
+	if err == nil {
+		return ""
+	}
+	return ": " + err.Error()
 }

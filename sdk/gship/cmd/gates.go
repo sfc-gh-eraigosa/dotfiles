@@ -155,13 +155,23 @@ func newLKGCmd(e *env) *cobra.Command {
 				return usage("%v", err)
 			}
 			l, err := soak.RecordLKG(ctx(c), a, pr, dir)
-			if err != nil {
+			if l == nil {
 				return err
 			}
-			return e.emit(c.OutOrStdout(), l, func(w io.Writer) {
-				fmt.Fprintf(w, "last_known_good for PR %d recorded in %s\n", pr, relOrAbs(a.Root, soak.LKGPath(dir)))
+			if eerr := e.emit(c.OutOrStdout(), l, func(w io.Writer) {
+				if err != nil {
+					fmt.Fprintf(w, "last_known_good for PR %d NOT recorded: a reading failed\n", pr)
+				} else {
+					fmt.Fprintf(w, "last_known_good for PR %d recorded in %s\n", pr, relOrAbs(a.Root, soak.LKGPath(dir)))
+				}
 				printReadings(w, l.Readings, nil)
-			})
+			}); eerr != nil {
+				return eerr
+			}
+			if err != nil {
+				return fmt.Errorf("%w: %v", ErrFail, err)
+			}
+			return nil
 		},
 	}
 	show := &cobra.Command{
@@ -363,7 +373,7 @@ func newRecordCmd(e *env) *cobra.Command {
 	fail.Flags().BoolVar(&noRead, "no-read", false, "do not take a failing reading now")
 	check := &cobra.Command{
 		Use:   "check <PR>",
-		Short: "Prove the original failing check passes at every soak tick since the failure (exit 3 if not)",
+		Short: "Prove the original failing check passes at every soak tick since the failure (exit 3 if it still fails, 1 if not proven yet)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			a, pr, dir, err := prep(c, args[0])

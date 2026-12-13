@@ -54,3 +54,18 @@ func TestChoose(t *testing.T) {
 		})
 	}
 }
+
+func TestChooseRefusesUnsafeProviders(t *testing.T) {
+	for _, p := range []shipit.Provider{
+		{Name: "grok", Family: "xai", Host: "spark"},                                // ssh with no command runs a login shell on the prompt
+		{Name: "grok", Family: "xai", Command: "grok -p", Host: "-oProxyCommand=x"}, // an ssh option, not a host
+		{Name: "../x", Family: "xai", Command: "grok -p"},                           // names a file outside review-raw
+	} {
+		if c := Choose([]shipit.Provider{p}, "anthropic", look("grok")); c.Chosen != "" {
+			t.Errorf("%+v chosen: %+v", p, c.Order)
+		}
+	}
+	if c := Choose(shipit.Defaults().Review.Second.Providers, "", look("grok")); c.Chosen != "" {
+		t.Fatal("an unknown author family must choose nothing")
+	}
+}

@@ -69,7 +69,13 @@ var waiverKeys = map[string]string{
 	"skip_gates": "the five land gates are always on",
 }
 
-var waiverWords = []string{"none", "false", "off", "no", "skip", "disabled", "never", "0", ""}
+var waiverWords = []string{"none", "false", "off", "no", "skip", "disabled", "never", "0", "", "null", "~"}
+
+// waiverKey normalizes a key for the waiverKeys lookup: case and dashes do
+// not get a waiver past the check (auto-merge, Skip_Hooks).
+func waiverKey(k string) string {
+	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(k)), "-", "_")
+}
 
 func isWaiver(n *yaml.Node) bool {
 	return n.Kind == yaml.ScalarNode && slices.Contains(waiverWords, strings.ToLower(strings.TrimSpace(n.Value)))
@@ -101,8 +107,20 @@ func validateTree(doc *yaml.Node) []Finding {
 				if path != "" {
 					p = path + "." + k.Value
 				}
-				if why, ok := waiverKeys[k.Value]; ok {
+				if k.Value == "<<" {
+					// A YAML merge key is expanded by the decoder but hidden from
+					// this walk, so its values would skip every check.
+					fs = append(fs, Finding{Kind: "refused", Path: p, Line: k.Line, Message: "YAML merge keys (<<) are not accepted in .shipit.yaml; the enclosing section is ignored"})
+					continue
+				}
+				if why, ok := waiverKeys[waiverKey(k.Value)]; ok {
 					fs = append(fs, Finding{Kind: "refused", Path: p, Line: k.Line, Message: fmt.Sprintf("%s; key ignored", why)})
+					continue
+				}
+				if v.Kind == yaml.AliasNode || v.Anchor != "" {
+					// An alias hides its value from the checks below (they see
+					// the anchor's name), so a waiver could ride in on one.
+					fs = append(fs, Finding{Kind: "refused", Path: p, Line: k.Line, Message: "YAML anchors and aliases are not accepted in .shipit.yaml; write the value out; key ignored"})
 					continue
 				}
 				if !schema[schemaPath(p)] {
@@ -204,11 +222,20 @@ func checkValue(key, path string, v *yaml.Node) (Finding, bool) {
 		for _, c := range v.Content {
 			name := c.Value
 			if c.Kind == yaml.MappingNode {
+				run := ""
 				for i := 0; i+1 < len(c.Content); i += 2 {
-					if c.Content[i].Value == "name" {
+					switch c.Content[i].Value {
+					case "name":
 						name = c.Content[i+1].Value
+					case "run":
+						run = strings.TrimSpace(c.Content[i+1].Value)
 					}
 				}
+				if !slices.Contains(FiveGates, name) && (strings.TrimSpace(name) == "" || run == "") {
+					return invalid("an extra gate needs both name and run")
+				}
+			} else if c.Kind != yaml.ScalarNode {
+				return invalid("a gate is a name or {name, run}")
 			}
 			if slices.Contains(FiveGates, name) {
 				five = append(five, name)
@@ -219,8 +246,12 @@ func checkValue(key, path string, v *yaml.Node) (Finding, bool) {
 		if !slices.Equal(five, FiveGates) {
 			return refuse(fmt.Sprintf("gates must keep all five land gates in order (%s), got %v", strings.Join(FiveGates, ", "), five))
 		}
+	case "workers.*":
+		if strings.HasSuffix(path, ".never_main") && v.Kind == yaml.ScalarNode && isWaiver(v) {
+			return refuse("workers.never_main is always true: work happens in a worker, never the main checkout")
+		}
 	case "models.*", "models.*.model":
-		if strings.HasPrefix(path, "models.native-review") || strings.HasPrefix(path, "models.review") || strings.HasPrefix(path, "models.second-review") {
+		if strings.HasPrefix(path, "models.native-review") || strings.HasPrefix(path, "models.review") || strings.HasPrefix(path, "models.second-review") || strings.HasPrefix(path, "models.triage") {
 			if v.Kind == yaml.ScalarNode && isWaiver(v) {
 				return refuse("the review rows of the model table cannot be dropped")
 			}

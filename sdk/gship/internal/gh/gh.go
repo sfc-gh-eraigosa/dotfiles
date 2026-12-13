@@ -80,17 +80,44 @@ func (c *Client) RepoName(ctx context.Context) (string, error) {
 
 // Check is one entry of statusCheckRollup: a CheckRun or a StatusContext.
 type Check struct {
-	Typename     string    `json:"__typename"`
-	Name         string    `json:"name"`
-	Context      string    `json:"context"`
-	Status       string    `json:"status"`
-	Conclusion   string    `json:"conclusion"`
-	State        string    `json:"state"`
-	StartedAt    time.Time `json:"startedAt"`
-	CompletedAt  time.Time `json:"completedAt"`
-	WorkflowName string    `json:"workflowName"`
-	DetailsURL   string    `json:"detailsUrl"`
-	TargetURL    string    `json:"targetUrl"`
+	Typename     string `json:"__typename"`
+	Name         string `json:"name"`
+	Context      string `json:"context"`
+	Status       string `json:"status"`
+	Conclusion   string `json:"conclusion"`
+	State        string `json:"state"`
+	StartedAt    Time   `json:"startedAt"`
+	CompletedAt  Time   `json:"completedAt"`
+	WorkflowName string `json:"workflowName"`
+	DetailsURL   string `json:"detailsUrl"`
+	TargetURL    string `json:"targetUrl"`
+}
+
+// Time is a timestamp gh may print as "", null or RFC 3339 (a check that has
+// not started or finished has an empty one).
+type Time struct{ time.Time }
+
+// UnmarshalJSON accepts "", null and RFC 3339.
+func (t *Time) UnmarshalJSON(b []byte) error {
+	s := strings.Trim(string(b), `"`)
+	if s == "" || s == "null" {
+		t.Time = time.Time{}
+		return nil
+	}
+	v, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return err
+	}
+	t.Time = v
+	return nil
+}
+
+// MarshalJSON writes RFC 3339, or "" for the zero time.
+func (t Time) MarshalJSON() ([]byte, error) {
+	if t.IsZero() {
+		return []byte(`""`), nil
+	}
+	return []byte(`"` + t.Format(time.RFC3339Nano) + `"`), nil
 }
 
 // Label returns the check's display name.
@@ -103,10 +130,10 @@ func (k Check) Label() string {
 
 // When returns the newest timestamp on the check.
 func (k Check) When() time.Time {
-	if k.CompletedAt.After(k.StartedAt) {
-		return k.CompletedAt
+	if k.CompletedAt.After(k.StartedAt.Time) {
+		return k.CompletedAt.Time
 	}
-	return k.StartedAt
+	return k.StartedAt.Time
 }
 
 // Outcome classifies a check: pass, fail or pending.
@@ -261,7 +288,7 @@ func (c *Client) Threads(ctx context.Context, pr int) ([]Thread, error) {
 		return nil, err
 	}
 	owner, name, _ := strings.Cut(repo, "/")
-	res, err := c.Run(ctx, "api", "graphql", "-f", "query="+ThreadsQuery, "-F", "owner="+owner, "-F", "name="+name, "-F", fmt.Sprintf("number=%d", pr))
+	res, err := c.Run(ctx, "api", "graphql", "-f", "query="+ThreadsQuery, "-f", "owner="+owner, "-f", "name="+name, "-F", fmt.Sprintf("number=%d", pr))
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +340,7 @@ func (c *Client) Permission(ctx context.Context, user string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	res, err := c.Run(ctx, "api", fmt.Sprintf("repos/%s/collaborators/%s/permission", repo, user), "--jq", ".permission")
+	res, err := c.Run(ctx, "api", fmt.Sprintf("repos/%s/collaborators/%s/permission", repo, user), "--jq", ".role_name // .permission")
 	return strings.TrimSpace(res.Stdout), err
 }
 
@@ -397,8 +424,15 @@ func (c *Client) requiredChecks(ctx context.Context, pr int) ([]Required, bool) 
 	if err != nil {
 		return nil, false
 	}
-	res, err := c.Run(ctx, "pr", "checks", strconv.Itoa(pr), "--repo", repo, "--required", "--json", "name,bucket")
-	if err != nil {
+	// gh pr checks exits 1 when a check failed and 8 when one is pending,
+	// and still prints the JSON: read it, so a pending or red required
+	// check is judged as such instead of dropping to "every check counts".
+	cmd := runner.Cmd{Name: "gh", Args: []string{"pr", "checks", strconv.Itoa(pr), "--repo", repo, "--required", "--json", "name,bucket"}, Dir: c.Dir}
+	res, err := c.R.Run(ctx, cmd)
+	c.mu.Lock()
+	c.log = append(c.log, runner.Summarize(cmd, res, 3))
+	c.mu.Unlock()
+	if err != nil || (res.Exit != 0 && res.Exit != 1 && res.Exit != 8) {
 		return nil, false
 	}
 	var out []Required

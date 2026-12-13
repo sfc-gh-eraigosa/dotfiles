@@ -18,10 +18,10 @@ func TestClient(t *testing.T) {
 		cmd("api", "repos/a/b/pulls/3/files", "--paginate", "--jq", ".[].filename"):                           {Stdout: "a.go\n\nb.go\n"},
 		cmd("pr", "diff", "3", "--repo", "a/b"):                                                               {Stdout: "diff"},
 		cmd("api", "user", "--jq", ".login"):                                                                  {Stdout: "me\n"},
-		cmd("api", "repos/a/b/collaborators/me/permission", "--jq", ".permission"):                            {Stdout: "admin\n"},
+		cmd("api", "repos/a/b/collaborators/me/permission", "--jq", ".role_name // .permission"):              {Stdout: "admin\n"},
 		cmd("api", "orgs/o/teams/t/members", "--paginate", "--jq", ".[].login"):                               {Stdout: "p q\n"},
 		cmd("pr", "checks", "3", "--repo", "a/b", "--required", "--json", "name,bucket"):                      {Stdout: `[{"name":"test","bucket":"pass"}]`},
-		cmd("api", "graphql", "-f", "query="+ThreadsQuery, "-F", "owner=a", "-F", "name=b", "-F", "number=3"): {Stdout: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"isResolved":false,"path":"x.go","comments":{"nodes":[{"author":{"login":"r"},"body":"fix\nthis"}]}}]}}}}}`},
+		cmd("api", "graphql", "-f", "query="+ThreadsQuery, "-f", "owner=a", "-f", "name=b", "-F", "number=3"): {Stdout: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"isResolved":false,"path":"x.go","comments":{"nodes":[{"author":{"login":"r"},"body":"fix\nthis"}]}}]}}}}}`},
 	}}
 	c := &Client{R: f}
 	ctx := context.Background()
@@ -89,7 +89,7 @@ func TestCheckOutcome(t *testing.T) {
 			t.Errorf("%+v: %s want %s", c.c, got, c.want)
 		}
 	}
-	k := Check{Context: "ctx", StartedAt: now, CompletedAt: now.Add(time.Minute)}
+	k := Check{Context: "ctx", StartedAt: Time{now}, CompletedAt: Time{now.Add(time.Minute)}}
 	if k.Label() != "ctx" || !k.When().Equal(now.Add(time.Minute)) {
 		t.Fatal(k)
 	}

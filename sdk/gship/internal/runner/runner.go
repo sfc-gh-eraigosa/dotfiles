@@ -65,15 +65,23 @@ type Runner interface {
 // Exec runs real processes.
 type Exec struct{}
 
+// DefaultTimeout bounds a command that names no timeout of its own, so no
+// gate, merge or check can hang a run forever.
+var DefaultTimeout = 30 * time.Minute
+
 // Run implements Runner.
 func (Exec) Run(ctx context.Context, c Cmd) (Result, error) {
-	if c.Timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, c.Timeout)
-		defer cancel()
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = DefaultTimeout
 	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, c.Name, c.Args...) // #nosec G204 -- gship runs the repo's own configured commands by design
 	cmd.Dir = c.Dir
+	// Run it in its own process group and kill the whole group on timeout,
+	// so an `sh -c` script's children do not outlive it.
+	killGroup(cmd)
 	// A killed command whose children still hold stdout must not hang the
 	// caller: give the pipes 2s after the kill, then close them.
 	cmd.WaitDelay = 2 * time.Second
@@ -88,7 +96,7 @@ func (Exec) Run(ctx context.Context, c Cmd) (Result, error) {
 	start := time.Now()
 	err := cmd.Run()
 	res := Result{Stdout: out.String(), Stderr: errb.String(), Duration: time.Since(start)}
-	if ctx.Err() == context.DeadlineExceeded {
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		res.TimedOut = true
 		res.Exit = 124
 		return res, nil
@@ -97,6 +105,9 @@ func (Exec) Run(ctx context.Context, c Cmd) (Result, error) {
 	switch {
 	case err == nil:
 		res.Exit = 0
+	case errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil:
+		// It exited, but a child kept its output open past WaitDelay.
+		res.Exit = cmd.ProcessState.ExitCode()
 	case errors.As(err, &ee):
 		res.Exit = ee.ExitCode()
 	default:

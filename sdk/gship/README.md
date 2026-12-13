@@ -14,12 +14,12 @@ gship makes the mechanical half deterministic, testable and JSON-emitting:
 | `gship config check [--file F]` | Find `.shipit.yaml` / `.claude/shipit.yaml` up to the git root, validate, resolve the profile. Unknown keys reported; a waiver is **refused** (exit 2, naming the key). |
 | `gship config init [--stdout] [--force]` | A starter `.shipit.yaml` from `AGENTS.md` and the `Makefile`; asks nothing. |
 | `gship review run <PR> --stage native\|second [--provider P] [--wait]` | Conducts a review and writes its record (background unless `--wait`). |
-| `gship review status\|triage\|skip\|ingest <PR>` | Records, triage counts, a user-asked skip of the second review, output from a skill provider. |
+| `gship review status\|triage\|skip\|ingest <PR>` | Records, triage counts, a user-asked skip of the second review, output from a skill provider. Each record keeps the PR head it read; `triage` re-records the head (after the fixes, or a clean rebase), and the reviews gate fails when the head moved since. |
 | `gship providers pick --author <family>` | The first usable second reviewer not in the author's family, and the fallback order. |
 | `gship gates <PR> [--only g,…] [--keep-going]` | reviews → ci → evidence → extra gates → merge rules → shipped → soak, each with its commands and their output. |
 | `gship merge <PR> [--dry-run] [--by-user "<words>"]` | Every pre-merge gate and rule, then who is asking, then the configured merge. |
 | `gship lkg record\|show [--pr N]` | Last known good: run `revert.last_known_good`, store the readings. |
-| `gship soak start\|tick\|status <PR>` | Gate 5: first reading, re-checks every `soak.every` until `soak.total`; `tick` exits 3 on a difference. |
+| `gship soak start\|tick\|status <PR>` | Gate 5: first reading, re-checks every `soak.every` until `soak.total`; `tick` exits 3 on a difference; the soak completes only once `soak.total` has passed and every re-check was taken (back-to-back ticks do not finish it), and `soak.total` is never under 30m. |
 | `gship record fail\|check\|stamp <PR>` | `attempt-N/` failure records; prove the failing check passes at every soak tick. |
 | `gship run start\|update`, `gship status [--since 10m]` | The run ledger sub-agents update; the status line the main session posts. |
 | `gship brief <stage>`, `gship models`, `gship cost` | Generated sub-agent briefs, the model table in effect, spend against `budget:` with tuning suggestions. |
@@ -42,18 +42,18 @@ the rule stays.
 The **second review** *is* a policy: `review.second.mode: required | optional |
 off`, with a mandatory `reason` when not `required`. `off` passes the reviews
 gate as `skipped by policy: <reason>`, and the skip goes into the record and
-the PR-body line, so it is never silent. A per-PR skip the user asks for is
+the PR-body line, so it is never silent. Under `optional` the second review still runs; only a run that found no provider passes as skipped, and no record at all fails the gate. A per-PR skip the user asks for is
 `gship review skip <PR> --reason … --by-user "<who, in their words>"`.
 
 ## Solo and team, side by side
 
-`profile:` picks a preset; every key stays overridable (the file overrides the
+`profile:` picks a preset (`solo` when absent); every key stays overridable (the file overrides the
 preset, and a `rules:` block overrides the file's `review`, `merge` and `ship`).
 
 | Rule | `solo` | `team` |
 | :--- | :--- | :--- |
 | native review | required | required |
-| second review (`review.second.mode`) | `optional` (reason given by the preset) | `required` |
+| second review (`review.second.mode`) | `required` | `required` |
 | human approvals (`review.human.required`) | 0 | 1 |
 | author may self-approve | yes | no |
 | CODEOWNERS (`reviewDecision` must be `APPROVED`) | no | yes |

@@ -89,6 +89,8 @@ type Record struct {
 	TokensIn   int64      `json:"tokens_in,omitempty"`
 	TokensOut  int64      `json:"tokens_out,omitempty"`
 	USD        float64    `json:"usd,omitempty"`
+	SHA        string     `json:"sha,omitempty"`         // the PR head the review read
+	TriagedSHA string     `json:"triaged_sha,omitempty"` // the PR head when the triage was recorded
 	BodyLine   string     `json:"body_line"`
 }
 
@@ -142,14 +144,26 @@ func Run(ctx context.Context, a *app.App, pr int, dir string, o Options) (*Recor
 	rec := &Record{PR: pr, Repo: repo, Stage: o.Stage, Status: Running, StartedAt: a.Now().UTC(), PID: o.PID, Concerns: []Concern{}}
 	switch o.Stage {
 	case Native:
-		err = runNative(ctx, a, pr, dir, rec)
 	case Second:
 		if a.Cfg.Review.Second.Mode == "off" {
 			return nil, fmt.Errorf("review.second.mode is off (%s); nothing to run", a.Cfg.Review.Second.Reason)
 		}
-		err = runSecond(ctx, a, pr, dir, rec, o)
 	default:
 		return nil, fmt.Errorf("--stage must be native or second, got %q", o.Stage)
+	}
+	rec.SHA = HeadSHA(ctx, a, pr)
+	// The run writes its own running record (with its PID) first, so a
+	// background parent never has to, and never overwrites a finished one.
+	if err := Save(dir, rec, a.Cfg); err != nil {
+		return nil, err
+	}
+	if o.Stage == Native {
+		err = runNative(ctx, a, pr, dir, rec)
+	} else {
+		err = runSecond(ctx, a, pr, dir, rec, o)
+	}
+	if err != nil && rec.Status == Running {
+		rec.Status = Failed
 	}
 	end := a.Now().UTC()
 	rec.EndedAt = &end
@@ -157,6 +171,15 @@ func Run(ctx context.Context, a *app.App, pr int, dir string, o Options) (*Recor
 		err = serr
 	}
 	return rec, err
+}
+
+// HeadSHA is the PR's head commit now, or "" when gh cannot say.
+func HeadSHA(ctx context.Context, a *app.App, pr int) string {
+	v, err := a.GH.View(ctx, pr, "headRefOid")
+	if err != nil {
+		return ""
+	}
+	return v.HeadRefOid
 }
 
 // MarkRunning writes a running record before a background run starts.
@@ -188,16 +211,17 @@ const verdictSpec = `{"verdict": "approve" or "changes", "concerns": [{"file": "
 func runNative(ctx context.Context, a *app.App, pr int, dir string, rec *Record) error {
 	nat := a.Cfg.Review.Native
 	model, effort := nativeModel(a.Cfg)
-	rec.Provider, rec.Family, rec.Model, rec.Effort = "native", shipit.NormFamily(nat.Family), model, effort
+	rec.Provider, rec.Family, rec.Model, rec.Effort = "native", AuthorFamily(a.Cfg, ""), model, effort
 	url := fmt.Sprintf("https://github.com/%s/pull/%d", rec.Repo, pr)
-	vars := map[string]string{"model": model, "effort": effort, "PR": fmt.Sprint(pr), "N": fmt.Sprint(pr), "repo": rec.Repo, "url": url}
+	// <PR> in the slash command means the PR URL, so the skill can find it.
+	vars := map[string]string{"model": model, "effort": effort, "PR": url, "N": fmt.Sprint(pr), "repo": rec.Repo, "url": url}
 	slash := shipit.Fill(nat.Command, vars)
 	if slash == "" {
 		slash = fmt.Sprintf("/code-review %s %s", effort, url)
 	}
-	slash = strings.Replace(slash, " "+fmt.Sprint(pr), " "+url, 1)
+	vars["PR"] = fmt.Sprint(pr)
 	prompt := slash + "\n\nWhen the review is done, end your answer with one JSON object on its own, in exactly this shape:\n" + verdictSpec + "\nAn empty concerns list with verdict approve means you found nothing.\n"
-	cmd := runner.Shell(shipit.Fill(nat.Run, vars))
+	cmd := runner.Shell(shipit.FillShell(nat.Run, vars))
 	cmd.Dir, cmd.Stdin, cmd.Timeout = a.Root, prompt, nat.Timeout.D()
 	ch, v := runOne(ctx, a, cmd, dir, "native-0.txt")
 	ch.Bytes = len(prompt)
@@ -258,6 +282,7 @@ func runSecond(ctx context.Context, a *app.App, pr int, dir string, rec *Record,
 			}
 		}
 		if len(only) == 0 {
+			rec.Status = Blocked
 			return fmt.Errorf("no provider named %q in review.second.providers", o.Provider)
 		}
 		cands = only
@@ -277,7 +302,7 @@ func runSecond(ctx context.Context, a *app.App, pr int, dir string, rec *Record,
 	}
 	for _, c := range cands {
 		p := c.Provider
-		rec.Provider, rec.Family, rec.Host, rec.Skill = p.Name, c.Family, p.Host, ""
+		rec.Provider, rec.Family, rec.Host, rec.Skill, rec.Chunks = p.Name, c.Family, p.Host, "", nil
 		if c.Via == "skill" {
 			rec.Status, rec.Skill = NeedsSkill, p.Skill
 			rec.Attempts = append(rec.Attempts, Attempt{Provider: p.Name, Family: c.Family, Outcome: "needs-skill " + p.Skill})
@@ -295,7 +320,7 @@ func runSecond(ctx context.Context, a *app.App, pr int, dir string, rec *Record,
 			return nil
 		}
 	}
-	rec.Status = Blocked
+	rec.Status, rec.Provider, rec.Family, rec.Host = Blocked, "", "", ""
 	return fmt.Errorf("every usable second-review provider failed; see attempts")
 }
 
@@ -339,12 +364,14 @@ func runProvider(ctx context.Context, a *app.App, pr int, dir, repo, author stri
 			prompt := promptHead(i+1, len(parts), pr, repo, author) + part.Text + "</diff>\n"
 			var cmd runner.Cmd
 			if p.Host != "" {
+				// providers.Choose refuses a host provider with no command (ssh
+				// would start a login shell and run the diff) or a dashed host.
 				cmd = runner.Cmd{Name: "ssh", Args: []string{p.Host, p.Command}}
 			} else {
 				cmd = runner.Shell(p.Command)
 			}
 			cmd.Dir, cmd.Stdin, cmd.Timeout = a.Root, prompt, p.Timeout.D()
-			ch, v := runOne(ctx, a, cmd, dir, fmt.Sprintf("%s-%d.txt", p.Name, i+1))
+			ch, v := runOne(ctx, a, cmd, dir, fmt.Sprintf("%s-%d.txt", safeFile(p.Name), i+1))
 			ch.Index, ch.Files, ch.Bytes = i+1, part.Files, len(prompt)
 			chunks[i], verdicts[i] = ch, v
 		}(i, part)
@@ -367,7 +394,24 @@ func runProvider(ctx context.Context, a *app.App, pr int, dir, repo, author stri
 // calls are kept per provider in <root>/.gship/calls/<name>.jsonl so
 // max_calls_per_hour holds across runs and sub-agents.
 func callsPath(a *app.App, name string) string {
-	return filepath.Join(a.Root, ".gship", "calls", name+".jsonl")
+	return filepath.Join(a.Root, ".gship", "calls", safeFile(name)+".jsonl")
+}
+
+// safeFile turns a provider name into a file name that cannot leave its
+// folder (providers.Choose already refuses unsafe names; this is the
+// backstop for Ingest's --provider).
+func safeFile(name string) string {
+	if shipit.SafeName(name) {
+		return name
+	}
+	b := []byte(name)
+	for i, c := range b {
+		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'
+		if !ok {
+			b[i] = '_'
+		}
+	}
+	return "x" + string(b)
 }
 
 func overQuota(a *app.App, p shipit.Provider, need int) string {
@@ -401,18 +445,33 @@ func noteCalls(a *app.App, p shipit.Provider, n int) {
 }
 
 // Ingest records the output of a review run outside gship (a skill
-// provider): each file is one part's raw output.
-func Ingest(a *app.App, pr int, dir, stage, provider, family string, files []string) (*Record, error) {
-	if stage == Second && shipit.NormFamily(family) == AuthorFamily(a.Cfg, "") {
+// provider): each file is one part's raw output. author is the family that
+// wrote the code (the --author flag; "" means review.native.family).
+func Ingest(ctx context.Context, a *app.App, pr int, dir, stage, provider, family, author string, files []string) (*Record, error) {
+	if stage != Native && stage != Second {
+		return nil, fmt.Errorf("--stage must be native or second, got %q", stage)
+	}
+	if len(files) == 0 {
+		return nil, errors.New("ingest needs at least one output file")
+	}
+	fam := shipit.NormFamily(family)
+	if stage == Second && fam == "" {
+		return nil, errors.New("a second review needs its provider's family")
+	}
+	if stage == Second && fam == AuthorFamily(a.Cfg, author) {
 		return nil, fmt.Errorf("provider %s is in the author's family %s; a second review cannot come from it", provider, family)
 	}
-	rec := &Record{PR: pr, Stage: stage, Provider: provider, Family: shipit.NormFamily(family), StartedAt: a.Now().UTC(), Concerns: []Concern{}, Verdict: "approve"}
+	rec := &Record{PR: pr, Stage: stage, Provider: provider, Family: fam, StartedAt: a.Now().UTC(), Concerns: []Concern{}, Verdict: "approve", SHA: HeadSHA(ctx, a, pr)}
+	if stage == Native {
+		rec.Family = AuthorFamily(a.Cfg, author)
+		rec.Model, rec.Effort = nativeModel(a.Cfg)
+	}
 	for i, f := range files {
 		b, err := os.ReadFile(f) // #nosec G304 -- a file the agent names
 		if err != nil {
 			return nil, err
 		}
-		raw := filepath.Join(dir, "review-raw", fmt.Sprintf("%s-ingest-%d.txt", provider, i+1))
+		raw := filepath.Join(dir, "review-raw", fmt.Sprintf("%s-ingest-%d.txt", safeFile(provider), i+1))
 		if err := state.WriteFile(raw, b); err != nil {
 			return nil, err
 		}
@@ -440,8 +499,14 @@ func Ingest(a *app.App, pr int, dir, stage, provider, family string, files []str
 }
 
 // Triage records what the agent did with the concerns. Every concern is
-// either fixed or rejected, and a rejection needs a note saying why.
-func Triage(a *app.App, dir, stage string, fixed, rejected int, note string) (*Record, error) {
+// either fixed or rejected, and a rejection needs a note saying why. It
+// also records the PR head now: the fixes are part of what was reviewed and
+// triaged, and the reviews gate compares this SHA with the head it merges.
+// Re-running it after a clean rebase re-records the head.
+func Triage(ctx context.Context, a *app.App, pr int, dir, stage string, fixed, rejected int, note string) (*Record, error) {
+	if stage != Native && stage != Second {
+		return nil, fmt.Errorf("--stage must be native or second, got %q", stage)
+	}
 	rec, err := Load(dir, stage)
 	if err != nil {
 		return nil, err
@@ -459,6 +524,7 @@ func Triage(a *app.App, dir, stage string, fixed, rejected int, note string) (*R
 		return nil, errors.New("a rejected concern needs --note saying why")
 	}
 	rec.Status, rec.Fixed, rec.Rejected, rec.Note = Triaged, fixed, rejected, note
+	rec.TriagedSHA = HeadSHA(ctx, a, pr)
 	return rec, Save(dir, rec, a.Cfg)
 }
 
@@ -476,6 +542,22 @@ func Skip(a *app.App, pr int, dir, stage, reason, by string) (*Record, error) {
 	now := a.Now().UTC()
 	rec := &Record{PR: pr, Stage: stage, Status: Skipped, SkipReason: reason, SkippedBy: by, StartedAt: now, EndedAt: &now, Concerns: []Concern{}}
 	return rec, Save(dir, rec, a.Cfg)
+}
+
+// ReviewedSHA is the head the record vouches for: the triage's when there
+// is one, else the review's.
+func (r *Record) ReviewedSHA() string {
+	if r.TriagedSHA != "" {
+		return r.TriagedSHA
+	}
+	return r.SHA
+}
+
+func short(s string) string {
+	if len(s) > 7 {
+		return s[:7]
+	}
+	return s
 }
 
 // BodyLine is the line for the PR body, so a review or a skip is never silent.
@@ -499,7 +581,11 @@ func BodyLine(r *Record, cfg *shipit.Config) string {
 	case Failed, Blocked:
 		return fmt.Sprintf("%s review %s", r.Stage, r.Status)
 	}
-	line := fmt.Sprintf("%s review by %s: %d concerns", r.Stage, who, len(r.Concerns))
+	line := fmt.Sprintf("%s review by %s", r.Stage, who)
+	if sha := r.ReviewedSHA(); sha != "" {
+		line += " at " + short(sha)
+	}
+	line += fmt.Sprintf(": %d concerns", len(r.Concerns))
 	if r.Status == Triaged {
 		line += fmt.Sprintf(", %d fixed, %d rejected", r.Fixed, r.Rejected)
 		if r.Note != "" {
@@ -522,7 +608,7 @@ func PolicyLine(cfg *shipit.Config) string {
 	case "off":
 		return "second review skipped by policy: " + cfg.Review.Second.Reason
 	case "optional":
-		return "second review optional and not run: " + cfg.Review.Second.Reason
+		return "second review skipped (optional, no provider answered): " + cfg.Review.Second.Reason
 	}
 	return ""
 }
@@ -533,10 +619,13 @@ type GateResult struct {
 	Lines []string `json:"lines"`
 }
 
-// Gate evaluates the reviews gate from the two records.
-func Gate(cfg *shipit.Config, native, second *Record, author string) GateResult {
+// Gate evaluates the reviews gate from the two records. head is the PR's
+// head commit now; each review must vouch for it (its own SHA, or the SHA
+// its triage recorded). An empty head skips that check (review status,
+// when gh cannot say); the land gate always passes one.
+func Gate(cfg *shipit.Config, native, second *Record, author, head string) GateResult {
 	var g GateResult
-	nOK, nLine := stageOK(native, Native)
+	nOK, nLine := stageOK(native, Native, head)
 	g.Lines = append(g.Lines, nLine)
 	sOK := true
 	switch {
@@ -544,36 +633,63 @@ func Gate(cfg *shipit.Config, native, second *Record, author string) GateResult 
 		g.Lines = append(g.Lines, BodyLine(second, cfg))
 	case cfg.Review.Second.Mode == "off":
 		g.Lines = append(g.Lines, PolicyLine(cfg))
-	case second == nil && cfg.Review.Second.Mode == "optional":
-		g.Lines = append(g.Lines, PolicyLine(cfg))
+	case cfg.Review.Second.Mode == "optional" && second != nil && second.Status == Blocked:
+		// optional: run it when a provider answers; when none did, the
+		// skip is recorded, never silent.
+		g.Lines = append(g.Lines, "ok   "+PolicyLine(cfg))
 	default:
 		var sLine string
-		sOK, sLine = stageOK(second, Second)
+		sOK, sLine = stageOK(second, Second, head)
 		g.Lines = append(g.Lines, sLine)
-		af := shipit.NormFamily(author)
-		if second != nil && (second.Family == af || (native != nil && second.Family == native.Family)) {
-			sOK = false
-			g.Lines = append(g.Lines, fmt.Sprintf("FAIL second review family %s is the author's family", second.Family))
+		af := AuthorFamily(cfg, author)
+		if second != nil && second.Status != Skipped {
+			sf := shipit.NormFamily(second.Family)
+			switch {
+			case sf == "":
+				sOK = false
+				g.Lines = append(g.Lines, "FAIL second review names no model family")
+			case sf == af || (native != nil && sf == shipit.NormFamily(native.Family)):
+				sOK = false
+				g.Lines = append(g.Lines, fmt.Sprintf("FAIL second review family %s is the author's family", second.Family))
+			}
 		}
 	}
 	g.OK = nOK && sOK
 	return g
 }
 
-func stageOK(r *Record, stage string) (bool, string) {
+func stageOK(r *Record, stage, head string) (bool, string) {
 	if r == nil {
 		return false, fmt.Sprintf("FAIL no %s review recorded (gship review run <PR> --stage %s)", stage, stage)
 	}
 	line := BodyLine(r, nil)
 	switch r.Status {
 	case Triaged:
-		return true, "ok   " + line
 	case Done:
-		if len(r.Concerns) == 0 {
-			return true, "ok   " + line
+		if len(r.Concerns) > 0 {
+			return false, fmt.Sprintf("FAIL %s; not triaged (gship review triage <PR> --stage %s --fixed N --rejected M --note …)", line, stage)
 		}
-		return false, fmt.Sprintf("FAIL %s; not triaged (gship review triage <PR> --stage %s --fixed N --rejected M --note …)", line, stage)
+		if r.Verdict != "" && r.Verdict != "approve" {
+			return false, fmt.Sprintf("FAIL %s; verdict %s with no concern listed: read the raw output, then gship review triage <PR> --stage %s --fixed 0 --rejected 0", line, r.Verdict, stage)
+		}
 	default:
 		return false, "FAIL " + line
 	}
+	if head != "" {
+		sha := r.ReviewedSHA()
+		switch {
+		case sha == "":
+			return false, fmt.Sprintf("FAIL %s; no reviewed commit recorded (re-run gship review triage <PR> --stage %s at the head)", line, stage)
+		case sha != head:
+			return false, fmt.Sprintf("FAIL %s; head is now %s: review the delta, or if it is only a clean rebase or the triage fixes, re-record with gship review triage <PR> --stage %s", line, short(head), stage)
+		}
+	}
+	return true, "ok   " + line
+}
+
+// MarkFailed records that a background run never started.
+func MarkFailed(a *app.App, pr int, dir, stage, note string) error {
+	now := a.Now().UTC()
+	rec := &Record{PR: pr, Stage: stage, Status: Failed, StartedAt: now, EndedAt: &now, Note: note, Concerns: []Concern{}}
+	return Save(dir, rec, a.Cfg)
 }

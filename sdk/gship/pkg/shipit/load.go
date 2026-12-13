@@ -134,18 +134,24 @@ func Load(data []byte) (*Config, Report, error) {
 		if file == nil {
 			file = map[string]any{}
 		}
+		file = stringKeys(file).(map[string]any)
 		if len(root.Content) > 0 {
 			rep.Findings = append(rep.Findings, validateTree(root.Content[0])...)
 		}
 	}
 	for _, f := range rep.Findings {
 		if f.Kind == "refused" || f.Kind == "invalid" || f.Kind == "unknown" {
-			deletePath(file, f.Path)
+			p := f.Path
+			if p == "<<" {
+				return nil, rep, errors.New("a top-level YAML merge key (<<) is not accepted in .shipit.yaml")
+			}
+			p = strings.TrimSuffix(p, ".<<") // a merge key was expanded into its parent: drop the parent
+			deletePath(file, p)
 		}
 	}
 	profile, _ := file["profile"].(string)
 	if profile == "" {
-		profile = "custom"
+		profile = "solo" // the skill's default profile
 	}
 	rep.Profile = profile
 
@@ -157,6 +163,7 @@ func Load(data []byte) (*Config, Report, error) {
 	if rules != nil {
 		deepMerge(merged, rules)
 	}
+	merged["profile"] = profile
 	normalizeModels(merged)
 
 	out, err := yaml.Marshal(merged)
@@ -175,16 +182,17 @@ func Load(data []byte) (*Config, Report, error) {
 func checkResolved(c *Config) []Finding {
 	var fs []Finding
 	def := mustConfig()
-	if c.Soak.Every <= 0 {
+	// The soak cannot be shortened: a total under the default, or a re-check
+	// interval longer than the total, is raised to the default.
+	if c.Soak.Total < def.Soak.Total {
+		fs = append(fs, Finding{Kind: "warning", Path: "soak.total", Message: fmt.Sprintf("soak.total %s is under the default %s; raised to the default", c.Soak.Total.D(), def.Soak.Total.D())})
+		c.Soak.Total = def.Soak.Total
+	}
+	if c.Soak.Every <= 0 || c.Soak.Every > c.Soak.Total {
+		fs = append(fs, Finding{Kind: "warning", Path: "soak.every", Message: fmt.Sprintf("soak.every %s is not between 0 and soak.total %s; raised to the default %s", c.Soak.Every.D(), c.Soak.Total.D(), def.Soak.Every.D())})
 		c.Soak.Every = def.Soak.Every
 	}
-	if c.Soak.Total < c.Soak.Every {
-		fs = append(fs, Finding{Kind: "warning", Path: "soak.total", Message: fmt.Sprintf("soak.total %s is shorter than one re-check (%s); raised to the default %s", c.Soak.Total.D(), c.Soak.Every.D(), def.Soak.Total.D())})
-		c.Soak.Total = def.Soak.Total
-		if c.Soak.Total < c.Soak.Every {
-			c.Soak.Total = c.Soak.Every
-		}
-	}
+	fs = append(fs, checkReviewModels(c, def)...)
 	if c.Review.Second.Mode != "required" && strings.TrimSpace(c.Review.Second.Reason) == "" {
 		fs = append(fs, Finding{Kind: "invalid", Path: "review.second.reason", Message: fmt.Sprintf("review.second.mode %q needs a reason; treated as required", c.Review.Second.Mode)})
 		c.Review.Second.Mode = "required"
@@ -193,8 +201,15 @@ func checkResolved(c *Config) []Finding {
 		c.Review.Second.Providers = def.Review.Second.Providers
 	}
 	for i, p := range c.Review.Second.Providers {
-		if p.Family == "" {
+		if NormFamily(p.Family) == "" {
 			fs = append(fs, Finding{Kind: "invalid", Path: fmt.Sprintf("review.second.providers[%d].family", i), Message: fmt.Sprintf("provider %q has no family; it can never be chosen", p.Name)})
+			continue
+		}
+		if !SafeName(p.Name) {
+			fs = append(fs, Finding{Kind: "invalid", Path: fmt.Sprintf("review.second.providers[%d].name", i), Message: fmt.Sprintf("provider name %q must be letters, digits, dot, dash or underscore (it names files)", p.Name)})
+		}
+		if strings.HasPrefix(strings.TrimSpace(p.Host), "-") {
+			fs = append(fs, Finding{Kind: "invalid", Path: fmt.Sprintf("review.second.providers[%d].host", i), Message: fmt.Sprintf("provider host %q starts with a dash (an ssh option, not a host)", p.Host)})
 		}
 		if NormFamily(p.Family) == NormFamily(c.Review.Native.Family) {
 			fs = append(fs, Finding{Kind: "warning", Path: fmt.Sprintf("review.second.providers[%d]", i), Message: fmt.Sprintf("provider %q is in the native family %q; it is skipped whenever that family wrote the code", p.Name, p.Family)})
@@ -205,6 +220,78 @@ func checkResolved(c *Config) []Finding {
 	}
 	if c.Review.Second.Parallel <= 0 {
 		c.Review.Second.Parallel = 1
+	}
+	return fs
+}
+
+// modelRank orders the Claude tiers; 0 is a model gship cannot rank (another
+// family's), which is accepted.
+func modelRank(m string) int {
+	m = strings.ToLower(m)
+	switch {
+	case strings.Contains(m, "opus"):
+		return 3
+	case strings.Contains(m, "sonnet"):
+		return 2
+	case strings.Contains(m, "haiku"):
+		return 1
+	}
+	return 0
+}
+
+// EffortRank orders effort levels; 0 is not an effort level.
+func EffortRank(e string) int {
+	switch strings.ToLower(strings.TrimSpace(e)) {
+	case "low":
+		return 1
+	case "medium":
+		return 2
+	case "high":
+		return 3
+	case "xhigh":
+		return 4
+	case "max":
+		return 5
+	}
+	return 0
+}
+
+// checkReviewModels refuses a review or triage row (or review.native's own
+// model and effort) below the default thinking model and effort, and puts
+// the default back.
+func checkReviewModels(c *Config, def *Config) []Finding {
+	var fs []Finding
+	below := func(model, effort string, d Model) string {
+		if mr := modelRank(model); mr > 0 && mr < modelRank(d.Model) {
+			return fmt.Sprintf("model %s is below the default %s", model, d.Model)
+		}
+		if effort != "" && EffortRank(effort) < EffortRank(d.Effort) {
+			return fmt.Sprintf("effort %s is below the default %s", effort, d.Effort)
+		}
+		return ""
+	}
+	if c.Models == nil {
+		c.Models = map[string]Model{}
+	}
+	for _, job := range []string{"native-review", "triage", "second-review"} {
+		d := def.Models[job]
+		m, ok := c.Models[job]
+		if !ok || m.Model == "" {
+			c.Models[job] = d
+			continue
+		}
+		if job == "second-review" {
+			continue // the provider's own model
+		}
+		if why := below(m.Model, m.Effort, d); why != "" {
+			fs = append(fs, Finding{Kind: "refused", Path: "models." + job, Message: why + "; the default is used"})
+			c.Models[job] = d
+		}
+	}
+	nd := def.Models["native-review"]
+	if why := below(c.Review.Native.Model, c.Review.Native.Effort, nd); why != "" {
+		fs = append(fs, Finding{Kind: "refused", Path: "review.native", Message: why + "; the native review uses the default"})
+		c.Review.Native.Model, c.Review.Native.Effort = "", ""
 	}
 	return fs
 }
@@ -231,9 +318,37 @@ func mustMap(s string) map[string]any {
 	return m
 }
 
-// deepMerge merges src into dst: maps merge, everything else replaces.
+// stringKeys turns every nested map[any]any (a mapping with a non-string
+// key) into map[string]any, so deletePath and deepMerge see every section.
+func stringKeys(v any) any {
+	switch m := v.(type) {
+	case map[string]any:
+		for k, x := range m {
+			m[k] = stringKeys(x)
+		}
+		return m
+	case map[any]any:
+		out := make(map[string]any, len(m))
+		for k, x := range m {
+			out[fmt.Sprint(k)] = stringKeys(x)
+		}
+		return out
+	case []any:
+		for i, x := range m {
+			m[i] = stringKeys(x)
+		}
+		return m
+	}
+	return v
+}
+
+// deepMerge merges src into dst: maps merge, everything else replaces. A
+// null leaves the lower layer's value (null means "the default").
 func deepMerge(dst, src map[string]any) {
 	for k, v := range src {
+		if v == nil {
+			continue
+		}
 		if sm, ok := v.(map[string]any); ok {
 			if dm, ok := dst[k].(map[string]any); ok {
 				deepMerge(dm, sm)

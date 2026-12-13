@@ -39,11 +39,23 @@ var LookPath = exec.LookPath
 // for a person to read, never run.
 func IsCommand(s string) bool {
 	f := strings.Fields(s)
-	if len(f) == 0 {
+	if len(f) == 0 || proseWords[strings.ToLower(f[0])] {
 		return false
 	}
 	_, err := LookPath(f[0])
 	return err == nil
+}
+
+// proseWords are programs whose names also open English sentences, or that
+// change things: a string signal starting with one is prose, never run
+// ("make sure the pin…", "find the digest…"). Write {name, run} to run one.
+var proseWords = map[string]bool{
+	"make": true, "find": true, "kill": true, "rm": true, "mv": true, "cp": true, "write": true, "wall": true, "yes": true,
+	"time": true, "watch": true, "sudo": true, "su": true, "shutdown": true, "reboot": true, "touch": true, "dd": true,
+	"chmod": true, "chown": true, "ln": true, "mkdir": true, "rmdir": true, "install": true, "sh": true, "bash": true,
+	"zsh": true, "eval": true, "exec": true, "nohup": true, "at": true, "crontab": true, "systemctl": true, "ssh": true,
+	"scp": true, "sync": true, "set": true, "do": true, "run": true, "use": true, "check": true, "read": true,
+	"see": true, "wait": true, "test": true, "true": true, "false": true, "env": true, "export": true, "unset": true,
 }
 
 // Specs returns the verify signals: verify.run, then one per health path
@@ -53,7 +65,7 @@ func Specs(c *shipit.Config) []shipit.Signal {
 	if c.Verify.BaseURL != "" {
 		for _, h := range c.Verify.Health {
 			url := strings.TrimSuffix(c.Verify.BaseURL, "/") + "/" + strings.TrimPrefix(h, "/")
-			out = append(out, shipit.Signal{Name: "health " + h, Run: "curl -fsS -o /dev/null -w '%{http_code}' " + url})
+			out = append(out, shipit.Signal{Name: "health " + h, Run: "curl -fsS -o /dev/null -w '%{http_code}' " + shipit.ShellQuote(url)})
 		}
 	}
 	return out
@@ -77,7 +89,7 @@ func Take(ctx context.Context, r runner.Runner, specs []shipit.Signal, dir strin
 		if strings.HasPrefix(s.Name, "health ") {
 			rd.Kind = "http"
 		}
-		run = shipit.Fill(run, vars)
+		run = shipit.FillShell(run, vars)
 		rd.Cmd = run
 		c := runner.Shell(run)
 		c.Dir = dir
@@ -87,6 +99,9 @@ func Take(ctx context.Context, r runner.Runner, specs []shipit.Signal, dir strin
 		rd.Output = runner.Head(strings.TrimSpace(res.Stdout), 40)
 		if err != nil {
 			rd.Note = err.Error()
+			if rd.Exit == 0 {
+				rd.Exit = -1 // it did not run: never a pass
+			}
 		} else if res.Exit != 0 {
 			rd.Note = runner.Head(strings.TrimSpace(res.Stderr), 3)
 		}
@@ -111,6 +126,15 @@ func Compare(base, now []Reading) []Diff {
 		idx[b.Name] = b
 	}
 	var out []Diff
+	seen := map[string]bool{}
+	for _, n := range now {
+		seen[n.Name] = true
+	}
+	for _, b := range base {
+		if b.Ran() && !seen[b.Name] {
+			out = append(out, Diff{Name: b.Name, Reason: "missing", Was: b.Output})
+		}
+	}
 	for _, n := range now {
 		if !n.Ran() {
 			continue

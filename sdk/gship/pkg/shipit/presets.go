@@ -2,7 +2,7 @@ package shipit
 
 // defaultsYAML is what a repo with no .shipit.yaml gets: the skill's defaults.
 const defaultsYAML = `
-profile: custom
+profile: solo
 workers:
   never_main: true
   start: gss feature start <name> --description "<description>"
@@ -36,10 +36,10 @@ review:
 merge:
   command: gss feature pr --ready --merge
   method: squash
-  via: command
+  via: queue
   label: ready-for-merge
   who: author
-  require: [checks]
+  require: [checks, up_to_date]
 ship:
   when: after-merge
 retry:
@@ -60,7 +60,7 @@ models:
   native-review: {model: opus, effort: high, max_agents: 1}
   second-review: {model: provider, effort: high, max_agents: 2}
   verify: {model: sonnet, effort: low, max_agents: 2}
-  triage: {model: sonnet, effort: medium, max_agents: 1}
+  triage: {model: opus, effort: medium, max_agents: 1}
   status: {model: haiku, effort: low, max_agents: 1}
 `
 
@@ -68,14 +68,12 @@ models:
 // overridable by the file.
 var presetsYAML = map[string]string{
 	"custom": ``,
-	// One person: native review always, second review when a provider
-	// answers, no human approvals, the author queues the merge on the
-	// user's word.
+	// One person: native and second review (the second review's mode is
+	// not part of the preset; it stays required unless the file says
+	// otherwise, with a reason), no human approvals, the author queues the
+	// merge on the user's word.
 	"solo": `
 review:
-  second:
-    mode: optional
-    reason: "solo profile: a second review runs when a provider answers; the gate records a skip, never silently"
   human:
     required: 0
     self_approve: true

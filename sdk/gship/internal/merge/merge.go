@@ -71,14 +71,14 @@ func Command(c *shipit.Config, pr int, repo string) (runner.Cmd, error) {
 		return runner.Cmd{Name: "gh", Args: []string{"pr", "merge", n, "--repo", repo, "--" + c.Merge.Method}}, nil
 	case "queue":
 		if c.Merge.Command != "" {
-			return runner.Shell(shipit.Fill(c.Merge.Command, vars)), nil
+			return runner.Shell(shipit.FillShell(c.Merge.Command, vars)), nil
 		}
 		return runner.Cmd{Name: "gh", Args: []string{"pr", "edit", n, "--repo", repo, "--add-label", c.Merge.Label}}, nil
 	case "command":
 		if c.Merge.Command == "" {
 			return runner.Cmd{}, errors.New("merge.via is command but merge.command is empty")
 		}
-		return runner.Shell(shipit.Fill(c.Merge.Command, vars)), nil
+		return runner.Shell(shipit.FillShell(c.Merge.Command, vars)), nil
 	}
 	return runner.Cmd{}, fmt.Errorf("merge.via %q is not queue, gh or command", c.Merge.Via)
 }
@@ -121,9 +121,13 @@ func Merge(ctx context.Context, a *app.App, pr int, o Options) (*Outcome, error)
 			return refuse("cannot tell who is merging: " + err.Error())
 		}
 		out.Actor = actor
-		author := ""
-		if v, err := a.GH.View(ctx, pr, "author"); err == nil {
-			author = v.Author.Login
+		v, err := a.GH.View(ctx, pr, "author")
+		if err != nil {
+			return refuse("cannot read the PR author: " + err.Error())
+		}
+		author := v.Author.Login
+		if strings.TrimSpace(actor) == "" || strings.TrimSpace(author) == "" {
+			return refuse(fmt.Sprintf("cannot tell who is merging (gh login %q, PR author %q)", actor, author))
 		}
 		switch a.Cfg.Merge.Who {
 		case "author":
@@ -139,7 +143,29 @@ func Merge(ctx context.Context, a *app.App, pr int, o Options) (*Outcome, error)
 			if perm != "admin" && perm != "maintain" {
 				return refuse(fmt.Sprintf("merge.who is any-maintainer: %s has %s", actor, perm))
 			}
+			if strings.EqualFold(actor, author) {
+				// The author does not merge their own PR without another
+				// maintainer's approval.
+				rv, err := a.GH.View(ctx, pr, "latestReviews")
+				if err != nil {
+					return refuse("cannot read the PR's reviews: " + err.Error())
+				}
+				other := ""
+				for _, r := range rv.LatestReviews {
+					l := r.Author.Login
+					if r.State == "APPROVED" && l != "" && !strings.EqualFold(l, author) && !strings.HasSuffix(strings.ToLower(l), "[bot]") {
+						other = l
+						break
+					}
+				}
+				if other == "" {
+					return refuse(fmt.Sprintf("merge.who is any-maintainer: %s wrote this PR and no one else has approved it", actor))
+				}
+				out.Checks = append(out.Checks, fmt.Sprintf("ok   self-merge by %s, approved by %s", actor, other))
+			}
 			out.Checks = append(out.Checks, fmt.Sprintf("ok   merge.who any-maintainer: %s has %s", actor, perm))
+		default:
+			return refuse(fmt.Sprintf("merge.who %q is not author, any-maintainer or human-only", a.Cfg.Merge.Who))
 		}
 	}
 	a.GH.TakeLog()
@@ -165,6 +191,9 @@ func Merge(ctx context.Context, a *app.App, pr int, o Options) (*Outcome, error)
 	if err != nil || res.Exit != 0 {
 		out.Status = "blocked"
 		save(ctx, a, pr, out)
+		if err != nil {
+			return out, fmt.Errorf("%w: merge command: %v", ErrRules, err)
+		}
 		return out, fmt.Errorf("%w: merge command exit %d", ErrRules, res.Exit)
 	}
 	out.Status = "merged"

@@ -42,7 +42,7 @@ verify:
 `
 
 func check(name, conclusion string, at time.Time) gh.Check {
-	return gh.Check{Typename: "CheckRun", Name: name, Status: "COMPLETED", Conclusion: conclusion, StartedAt: at, CompletedAt: at.Add(time.Minute)}
+	return gh.Check{Typename: "CheckRun", Name: name, Status: "COMPLETED", Conclusion: conclusion, StartedAt: gh.Time{Time: at}, CompletedAt: gh.Time{Time: at.Add(time.Minute)}}
 }
 
 func basePR(state string) gh.PR {
@@ -51,7 +51,7 @@ func basePR(state string) gh.PR {
 		BaseRefName: "main", MergeStateStatus: "CLEAN", ReviewDecision: "APPROVED", Author: gh.Login{Login: "author1"},
 		StatusCheckRollup: []gh.Check{
 			check("test", "FAILURE", t), check("test", "SUCCESS", t.Add(time.Hour)), // re-run: newest wins
-			check("lint", "SUCCESS", t), {Typename: "StatusContext", Context: "alert-gate", State: "SUCCESS", StartedAt: t},
+			check("lint", "SUCCESS", t), {Typename: "StatusContext", Context: "alert-gate", State: "SUCCESS", StartedAt: gh.Time{Time: t}},
 		},
 		LatestReviews: []gh.Review{{Author: gh.Login{Login: "rev1"}, State: "APPROVED"}, {Author: gh.Login{Login: "author1"}, State: "APPROVED"}, {Author: gh.Login{Login: "ci[bot]"}, State: "APPROVED"}},
 	}
@@ -79,8 +79,8 @@ func setup(t *testing.T, cfg string, pr gh.PR) (*testkit.Kit, string) {
 
 func writeReviews(t *testing.T, k *testkit.Kit, dir string) {
 	for _, r := range []*review.Record{
-		{PR: 7, Stage: review.Native, Status: review.Done, Provider: "native", Family: "anthropic", Model: "opus", Effort: "high", Concerns: []review.Concern{}},
-		{PR: 7, Stage: review.Second, Status: review.Triaged, Provider: "agy", Family: "google", Concerns: []review.Concern{{Text: "x"}}, Fixed: 1},
+		{PR: 7, Stage: review.Native, Status: review.Done, Provider: "native", Family: "anthropic", Model: "opus", Effort: "high", Concerns: []review.Concern{}, SHA: "head123456789"},
+		{PR: 7, Stage: review.Second, Status: review.Triaged, Provider: "agy", Family: "google", Concerns: []review.Concern{{Text: "x"}}, Fixed: 1, SHA: "old0000", TriagedSHA: "head123456789"},
 	} {
 		if err := review.Save(dir, r, k.A.Cfg); err != nil {
 			t.Fatal(err)
@@ -139,7 +139,7 @@ func TestGateFailures(t *testing.T) {
 			k.On(testkit.GH("pr", "checks", "7", "--repo", testkit.Repo, "--required", "--json", "name,bucket"), "", 1)
 		}, "ci", "ci", "red     lint (failure)"},
 		{"ci pending", cfgTeam, func(p *gh.PR) {
-			p.StatusCheckRollup = append(p.StatusCheckRollup, gh.Check{Typename: "CheckRun", Name: "e2e", Status: "IN_PROGRESS", StartedAt: testkit.T0})
+			p.StatusCheckRollup = append(p.StatusCheckRollup, gh.Check{Typename: "CheckRun", Name: "e2e", Status: "IN_PROGRESS", StartedAt: gh.Time{Time: testkit.T0}})
 		}, func(k *testkit.Kit, _ string) {
 			k.On(testkit.GH("pr", "checks", "7", "--repo", testkit.Repo, "--required", "--json", "name,bucket"), "", 1)
 		}, "ci", "ci", "pending e2e"},
@@ -172,7 +172,7 @@ func TestGateFailures(t *testing.T) {
 		}, nil, "rules", "rules", "FAIL no_changes_requested: 1 reviewers requesting changes rev2"},
 		{"labels", cfgTeam + "merge:\n  require: [{labels: [ready]}, {no_labels: [wip]}]\n", func(p *gh.PR) { p.Labels = []struct{ Name string }{{Name: "wip"}} }, nil, "rules", "rules", "FAIL label ready: absent"},
 		{"p0 alert", cfgTeam + "merge:\n  require: [no_p0_alert]\n", func(p *gh.PR) {
-			p.StatusCheckRollup = append(p.StatusCheckRollup, gh.Check{Typename: "StatusContext", Context: "alert-gate", State: "FAILURE", StartedAt: testkit.T0.Add(3 * time.Hour)})
+			p.StatusCheckRollup = append(p.StatusCheckRollup, gh.Check{Typename: "StatusContext", Context: "alert-gate", State: "FAILURE", StartedAt: gh.Time{Time: testkit.T0.Add(3 * time.Hour)}})
 		}, nil, "rules", "rules", "FAIL no_p0_alert: alert-gate check fail"},
 		{"p0 by command", cfgTeam + "merge:\n  require: [{no_p0_alert: \"alerts-clear\"}]\n", func(p *gh.PR) { p.StatusCheckRollup = p.StatusCheckRollup[:3] }, func(k *testkit.Kit, _ string) { k.On("alerts-clear", "", 1) }, "rules", "rules", "FAIL no_p0_alert: alerts-clear: exit 1"},
 		{"protected head", cfgTeam + "merge:\n  protect_branches: [feature/x]\n", nil, nil, "rules", "rules", "FAIL protect_branches"},
@@ -261,17 +261,19 @@ func TestMerge(t *testing.T) {
 		ran     string
 	}{
 		{"agent without word", "", map[string]string{"CLAUDECODE": "1"}, false, "", "author1", "", false, "refused", merge.ErrRefused, ""},
-		{"agent with word, author", "", map[string]string{"CLAUDECODE": "1"}, false, "merge it and ship it", "author1", "", false, "merged", nil, "gss feature pr --ready --merge"},
-		{"person at terminal", "", nil, true, "", "author1", "", false, "merged", nil, "gss feature pr --ready --merge"},
+		{"agent with word, author", "", map[string]string{"CLAUDECODE": "1"}, false, "merge it and ship it", "author1", "", false, "queued", nil, "gss feature pr --ready --merge"},
+		{"person at terminal", "", nil, true, "", "author1", "", false, "queued", nil, "gss feature pr --ready --merge"},
 		{"script without tty", "", nil, false, "", "author1", "", false, "refused", merge.ErrRefused, ""},
 		{"not the author", "", nil, true, "", "someone", "", false, "refused", merge.ErrRefused, ""},
 		{"human-only refuses agents", "merge:\n  who: human-only\n", map[string]string{"GEMINI_CLI": "1"}, false, "yes", "author1", "", false, "refused", merge.ErrRefused, ""},
-		{"human-only at terminal", "merge:\n  who: human-only\n", nil, true, "", "", "", false, "merged", nil, "gss feature pr --ready --merge"},
+		{"human-only at terminal", "merge:\n  who: human-only\n", nil, true, "", "", "", false, "queued", nil, "gss feature pr --ready --merge"},
 		{"maintainer ok", "merge:\n  who: any-maintainer\n  via: gh\n  method: rebase\n", nil, true, "", "boss", "maintain", false, "merged", nil, "gh pr merge 7 --repo acme/widget --rebase"},
 		{"writer is not maintainer", "merge:\n  who: any-maintainer\n", nil, true, "", "dev", "write", false, "refused", merge.ErrRefused, ""},
 		{"queue label", "merge:\n  via: queue\n  command: \"\"\n", nil, true, "", "author1", "", false, "queued", nil, "gh pr edit 7 --repo acme/widget --add-label ready-for-merge"},
 		{"dry run", "", nil, true, "", "author1", "", true, "would-merge", nil, ""},
 		{"rules fail", "profile: team\nrules:\n  review:\n    human:\n      required: 3\n", nil, true, "", "author1", "admin", false, "blocked", merge.ErrRules, ""},
+		{"self-merge without another approval", "merge:\n  who: any-maintainer\n", nil, true, "", "author1", "admin", false, "refused", merge.ErrRefused, ""},
+		{"self-merge approved by another", "merge:\n  who: any-maintainer\n  via: gh\n  method: rebase\n", nil, true, "", "author1", "admin", false, "merged", nil, "gh pr merge 7 --repo acme/widget --rebase"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -280,8 +282,13 @@ func TestMerge(t *testing.T) {
 			k.A.Evidence = ""
 			writeReviews(t, k, dir)
 			k.PRView(7, []string{"author"}, gh.PR{Author: gh.Login{Login: "author1"}})
+			reviews := []gh.Review{{Author: gh.Login{Login: "author1"}, State: "APPROVED"}}
+			if !strings.HasPrefix(c.name, "self-merge without") {
+				reviews = append(reviews, gh.Review{Author: gh.Login{Login: "rev1"}, State: "APPROVED"})
+			}
+			k.PRView(7, []string{"latestReviews"}, gh.PR{LatestReviews: reviews})
 			k.On(testkit.GH("api", "user", "--jq", ".login"), c.user+"\n", 0)
-			k.On(testkit.GH("api", "repos/acme/widget/collaborators/"+c.user+"/permission", "--jq", ".permission"), c.perm+"\n", 0)
+			k.On(testkit.GH("api", "repos/acme/widget/collaborators/"+c.user+"/permission", "--jq", ".role_name // .permission"), c.perm+"\n", 0)
 			k.On("gss feature pr --ready --merge", "queued\n", 0)
 			k.On("gh pr merge 7 --repo acme/widget --rebase", "merged\n", 0)
 			k.On("gh pr edit 7 --repo acme/widget --add-label ready-for-merge", "", 0)

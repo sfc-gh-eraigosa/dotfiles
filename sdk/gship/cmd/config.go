@@ -76,7 +76,7 @@ gates, revert: none, or retry.max above 2 is refused: exit 2, naming the key.`,
 				var keys []string
 				for _, f := range rep.Findings {
 					if f.Kind == "refused" || f.Kind == "invalid" {
-						keys = append(keys, f.Path)
+						keys = append(keys, firstOf(f.Path, "-"))
 					}
 				}
 				return usage("config refused: %s", strings.Join(keys, ", "))

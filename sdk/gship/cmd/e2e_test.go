@@ -223,11 +223,16 @@ func TestE2E(t *testing.T) {
 	}
 
 	// reviews: native by claude (faked), second by grok, triage, gate
+	e.on(testkit.GH("pr", "view", "7", "--repo", "acme/widget", "--json", "headRefOid"), `{"headRefOid":"abc1234def"}`, 0)
+	view := gh.PR{Number: 7, State: "OPEN", HeadRefOid: "abc1234def", HeadRefName: "f", MergeStateStatus: "CLEAN", Author: gh.Login{Login: "me"},
+		StatusCheckRollup: []gh.Check{{Typename: "CheckRun", Name: "test", Status: "COMPLETED", Conclusion: "SUCCESS"}}}
+	b, _ := json.Marshal(view)
+	e.on(testkit.GH("pr", "view", "7", "--repo", "acme/widget", "--json", strings.Join(gates.Fields, ",")), string(b), 0)
 	e.on("claude -p --model opus", `{"verdict":"changes","concerns":[{"file":"app.go","line":3,"text":"bug"}]}`, 0)
 	e.on("gh pr diff 7 --repo acme/widget", "diff --git a/app.go b/app.go\n@@ -1 +1 @@\n+x\n", 0)
 	e.on("grok -p", `{"verdict":"approve","concerns":[]}`, 0)
 	out = e.must(0, "review", "run", "7", "--stage", "native", "--wait", "--run", id, "--tokens-in", "900", "--usd", "0.3")
-	if !strings.Contains(out, "PR body line: native review by claude (opus, high): 1 concerns") {
+	if !strings.Contains(out, "PR body line: native review by claude (opus, high) at abc1234: 1 concerns") {
 		t.Fatal(out)
 	}
 	e.must(0, "review", "run", "https://github.com/acme/widget/pull/7", "--stage", "second", "--wait")
@@ -241,9 +246,21 @@ func TestE2E(t *testing.T) {
 	e.must(2, "review", "run", "7", "--stage", "third", "--wait")
 	out = e.must(0, "gates", "7", "--only", "reviews,evidence", "--json")
 	var rep gates.Report
-	if err := json.Unmarshal([]byte(out), &rep); err != nil || !rep.OK || len(rep.BodyLines) != 2 {
+	if err := json.Unmarshal([]byte(out), &rep); err != nil || !rep.OK || len(rep.BodyLines) != 2 || !strings.Contains(rep.BodyLines[0], "at abc1234") {
 		t.Fatal(out, err)
 	}
+	// a new head after the reviews fails the gate until it is re-recorded
+	e.on(testkit.GH("pr", "view", "7", "--repo", "acme/widget", "--json", "headRefOid"), `{"headRefOid":"fff9999"}`, 0)
+	view.HeadRefOid = "fff9999"
+	b, _ = json.Marshal(view)
+	e.on(testkit.GH("pr", "view", "7", "--repo", "acme/widget", "--json", strings.Join(gates.Fields, ",")), string(b), 0)
+	out = e.must(1, "gates", "7", "--only", "reviews")
+	if !strings.Contains(out, "head is now fff9999") {
+		t.Fatal(out)
+	}
+	e.must(0, "review", "triage", "7", "--stage", "native", "--fixed", "1", "--rejected", "0")
+	e.must(0, "review", "triage", "7", "--stage", "second", "--fixed", "0", "--rejected", "0")
+	e.must(0, "gates", "7", "--only", "reviews")
 
 	// last known good, soak, failure record, proof
 	e.must(0, "lkg", "record", "--pr", "7")
@@ -284,10 +301,6 @@ func TestE2E(t *testing.T) {
 	}
 
 	// merge: an agent without the user's word is refused; with it, the pre-merge gates pass
-	view := gh.PR{Number: 7, State: "OPEN", HeadRefName: "f", MergeStateStatus: "CLEAN", Author: gh.Login{Login: "me"},
-		StatusCheckRollup: []gh.Check{{Typename: "CheckRun", Name: "test", Status: "COMPLETED", Conclusion: "SUCCESS"}}}
-	b, _ := json.Marshal(view)
-	e.on(testkit.GH("pr", "view", "7", "--repo", "acme/widget", "--json", strings.Join(gates.Fields, ",")), string(b), 0)
 	e.on(testkit.GH("pr", "view", "7", "--repo", "acme/widget", "--json", "author"), `{"author":{"login":"me"}}`, 0)
 	e.on(testkit.GH("api", "user", "--jq", ".login"), "me\n", 0)
 	e.env["CLAUDECODE"] = "1"
@@ -301,7 +314,7 @@ func TestE2E(t *testing.T) {
 	}
 	e.on("gss feature pr --ready --merge", "queued\n", 0)
 	out = e.must(0, "merge", "7", "--by-user", "merge it and ship it")
-	if !strings.Contains(out, "status: merged") || !e.fake.Called("gss feature pr --ready --merge") {
+	if !strings.Contains(out, "status: queued") || !e.fake.Called("gss feature pr --ready --merge") {
 		t.Fatal(out)
 	}
 	out = e.must(0, "version")

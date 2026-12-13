@@ -10,14 +10,19 @@
       "status": "pass",
       "lines": [
         "records: <root>/demos/2026-12-12-x/evidence/.gship/7",
-        "ok   native review by claude (opus, high): 0 concerns",
-        "ok   second review by agy (google): 1 concerns, 1 fixed, 0 rejected"
+        "ok   native review by claude (opus, high) at head123: 0 concerns",
+        "ok   second review by agy (google) at head123: 1 concerns, 1 fixed, 0 rejected"
       ],
       "evidence": [
         {
           "cmd": "gh api repos/acme/widget/pulls/7/files --paginate --jq .[].filename",
           "exit": 0,
           "summary": "web/app.ts\ndemos/2026-12-12-x/README.md\ndemos/2026-12-12-x/evidence/run.txt"
+        },
+        {
+          "cmd": "gh pr view 7 --repo acme/widget --json number,url,state,isDraft,headRefOid,headRefName,baseRefName,mergeStateStatus,reviewDecision,author,mergeCommit,labels,latestReviews,reviewRequests,statusCheckRollup",
+          "exit": 0,
+          "summary": "state=MERGED head=head123 merge=merge77 mergeStateStatus=CLEAN reviewDecision=APPROVED checks=4 reviews=3"
         }
       ]
     },
@@ -28,11 +33,6 @@
         "2/2 required checks green (gh pr checks --required)"
       ],
       "evidence": [
-        {
-          "cmd": "gh pr view 7 --repo acme/widget --json number,url,state,isDraft,headRefOid,headRefName,baseRefName,mergeStateStatus,reviewDecision,author,mergeCommit,labels,latestReviews,reviewRequests,statusCheckRollup",
-          "exit": 0,
-          "summary": "state=MERGED head=head123 merge=merge77 mergeStateStatus=CLEAN reviewDecision=APPROVED checks=4 reviews=3"
-        },
         {
           "cmd": "gh pr checks 7 --repo acme/widget --required --json name,bucket",
           "exit": 0,
@@ -67,7 +67,7 @@
       "gate": "rules",
       "status": "pass",
       "lines": [
-        "profile team; merge.who any-maintainer; via command",
+        "profile team; merge.who any-maintainer; via queue",
         "ok   human approvals: 1 of 1 required (rev1)",
         "ok   codeowners: reviewDecision APPROVED",
         "ok   checks: 2/2 required checks green (gh pr checks --required)",
@@ -77,7 +77,7 @@
       ],
       "evidence": [
         {
-          "cmd": "gh api graphql -f 'query=query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved isOutdated path comments(first:1){nodes{author{login} body}}}}}}}' -F owner=acme -F name=widget -F number=7",
+          "cmd": "gh api graphql -f 'query=query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved isOutdated path comments(first:1){nodes{author{login} body}}}}}}}' -f owner=acme -f name=widget -F number=7",
           "exit": 0,
           "summary": "{\"data\":{\"repository\":{\"pullRequest\":{\"reviewThreads\":{\"nodes\":[{\"isResolved\":true,\"isOutdated\":false,\"path\":\"f0.go\",\"comments\":{\"nodes\":[{\"author\":{\"login\":\"rev\"},\"body\":\"x\"}]}},{\"isResolved\":true,\"isOutdated\":false,\"path\":\"f1.go\",\"comments\":{\"nodes\":[{\"author\":{\"login\":\"rev\"},\"body\":\"x\"}]}}]}}}}}"
         }
@@ -109,7 +109,7 @@
     }
   ],
   "body_lines": [
-    "native review by claude (opus, high): 0 concerns",
-    "second review by agy (google): 1 concerns, 1 fixed, 0 rejected"
+    "native review by claude (opus, high) at head123: 0 concerns",
+    "second review by agy (google) at head123: 1 concerns, 1 fixed, 0 rejected"
   ]
 }

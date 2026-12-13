@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/gship/internal/review"
@@ -69,7 +70,9 @@ func TestParseVerdict(t *testing.T) {
 		{"Looks fine.\n```json\n{\"verdict\": \"changes\", \"concerns\": [{\"file\":\"a.go\",\"line\":3,\"text\":\"nil deref\"}]}\n```", "changes", 1, false},
 		{`thinking {not json} ... {"verdict":"LGTM"}`, "approve", 0, false},
 		{`{"verdict":"request_changes","concerns":[{"text":"x"},{"text":"y"}]} trailing`, "changes", 2, false},
-		{`{"verdict":"hmm"}`, "comment", 0, false},
+		{`{"verdict":"hmm"}`, "changes", 0, false},                                             // not clearly an approval: fails closed
+		{`{"verdict":"concerns","concerns":["a.go:3: nil deref"]}`, "changes", 1, false},       // string concerns
+		{`example {"verdict":"approve"} then {"verdict":"changes","concerns":7}`, "", 0, true}, // a broken last verdict is never replaced by an earlier one
 		{`no json here`, "", 0, true},
 		{`{"other": 1}`, "", 0, true},
 	}
@@ -120,17 +123,17 @@ func TestNative(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, rec.Chunks[0].Raw)); err != nil {
 		t.Fatal("raw output not kept", err)
 	}
-	g := review.Gate(k.A.Cfg, rec, nil, "anthropic")
+	g := review.Gate(k.A.Cfg, rec, nil, "anthropic", "")
 	if g.OK || !strings.Contains(strings.Join(g.Lines, "\n"), "not triaged") {
 		t.Fatal(g)
 	}
-	if _, err := review.Triage(k.A, dir, review.Native, 1, 0, ""); err == nil {
+	if _, err := review.Triage(context.Background(), k.A, 7, dir, review.Native, 1, 0, ""); err == nil {
 		t.Fatal("fixed+rejected must equal the concerns")
 	}
-	if _, err := review.Triage(k.A, dir, review.Native, 1, 1, ""); err == nil {
+	if _, err := review.Triage(context.Background(), k.A, 7, dir, review.Native, 1, 1, ""); err == nil {
 		t.Fatal("a rejection needs a note")
 	}
-	tr, err := review.Triage(k.A, dir, review.Native, 1, 1, "b.go nit is style")
+	tr, err := review.Triage(context.Background(), k.A, 7, dir, review.Native, 1, 1, "b.go nit is style")
 	if err != nil || tr.BodyLine != "native review by claude (opus, high): 2 concerns, 1 fixed, 1 rejected: b.go nit is style" {
 		t.Fatal(tr, err)
 	}
@@ -155,7 +158,10 @@ func TestSecondFallsBackAndSplits(t *testing.T) {
 	k.Have["grok"], k.Have["agy"] = true, true
 	k.PRDiff(7, diffOf(map[string]int{"a.go": 2, "b.go": 2, "big.go": 60}))
 	calls := map[string]int{}
+	var mu sync.Mutex // the parts run in parallel
 	k.F.Func = func(c runner.Cmd) (runner.Result, bool) {
+		mu.Lock()
+		defer mu.Unlock()
 		switch c.String() {
 		case "grok -p":
 			calls["grok"]++
@@ -189,11 +195,11 @@ func TestSecondFallsBackAndSplits(t *testing.T) {
 		t.Fatal(rec.BodyLine)
 	}
 	nat := &review.Record{Stage: review.Native, Status: review.Done, Family: "anthropic", Concerns: []review.Concern{}}
-	if g := review.Gate(k.A.Cfg, nat, rec, "anthropic"); g.OK {
+	if g := review.Gate(k.A.Cfg, nat, rec, "anthropic", ""); g.OK {
 		t.Fatal("untriaged second review must fail the gate")
 	}
-	rec, _ = review.Triage(k.A, dir, review.Second, 2, 0, "")
-	if g := review.Gate(k.A.Cfg, nat, rec, "anthropic"); !g.OK {
+	rec, _ = review.Triage(context.Background(), k.A, 7, dir, review.Second, 2, 0, "")
+	if g := review.Gate(k.A.Cfg, nat, rec, "anthropic", ""); !g.OK {
 		t.Fatal(g)
 	}
 	// the call quota now blocks agy: n calls already used of 50
@@ -231,16 +237,16 @@ func TestSkillProviderAndIngest(t *testing.T) {
 	}
 	out := filepath.Join(t.TempDir(), "out.txt")
 	_ = os.WriteFile(out, []byte("grok says\n"+verdictOK), 0o600)
-	rec, err = review.Ingest(k.A, 7, dir, review.Second, "grok", "xai", []string{out})
+	rec, err = review.Ingest(context.Background(), k.A, 7, dir, review.Second, "grok", "xai", "", []string{out})
 	if err != nil || rec.Status != review.Done || rec.BodyLine != "second review by grok (xai): 0 concerns" {
 		t.Fatal(rec, err)
 	}
-	if _, err := review.Ingest(k.A, 7, dir, review.Second, "claude", "anthropic", []string{out}); err == nil {
+	if _, err := review.Ingest(context.Background(), k.A, 7, dir, review.Second, "claude", "anthropic", "", []string{out}); err == nil {
 		t.Fatal("ingest from the author's family must fail")
 	}
 	bad := filepath.Join(t.TempDir(), "bad.txt")
 	_ = os.WriteFile(bad, []byte("nothing"), 0o600)
-	if rec, err := review.Ingest(k.A, 7, dir, review.Second, "grok", "xai", []string{bad}); err == nil || rec.Status != review.Failed {
+	if rec, err := review.Ingest(context.Background(), k.A, 7, dir, review.Second, "grok", "xai", "", []string{bad}); err == nil || rec.Status != review.Failed {
 		t.Fatal(rec, err)
 	}
 }
@@ -256,7 +262,9 @@ func TestPolicyAndSkip(t *testing.T) {
 	}{
 		{"required, missing", "", nil, false, "no second review recorded"},
 		{"off by policy", "review:\n  second:\n    mode: off\n    reason: interactive PR\n", nil, true, "skipped by policy: interactive PR"},
-		{"optional, not run", "profile: solo\n", nil, true, "optional and not run"},
+		{"optional, not run", "review:\n  second:\n    mode: optional\n    reason: solo repo\n", nil, false, "no second review recorded"}, // never a silent skip
+		{"optional, no provider answered", "review:\n  second:\n    mode: optional\n    reason: solo repo\n", &review.Record{Stage: review.Second, Status: review.Blocked}, true, "second review skipped (optional, no provider answered): solo repo"},
+		{"no family", "", &review.Record{Stage: review.Second, Status: review.Done, Provider: "x", Concerns: []review.Concern{}}, false, "names no model family"},
 		{"skipped by user", "", &review.Record{Stage: review.Second, Status: review.Skipped, SkipReason: "hotfix", SkippedBy: "operator: skip it"}, true, "skipped at the user's request (operator: skip it): hotfix"},
 		{"same family", "", &review.Record{Stage: review.Second, Status: review.Done, Family: "anthropic", Provider: "x", Concerns: []review.Concern{}}, false, "author's family"},
 		{"running", "", &review.Record{Stage: review.Second, Status: review.Running}, false, "running"},
@@ -264,13 +272,13 @@ func TestPolicyAndSkip(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			cfg, _, _ := shipit.Load([]byte(c.cfg))
-			g := review.Gate(cfg, nat, c.second, "anthropic")
+			g := review.Gate(cfg, nat, c.second, "anthropic", "")
 			if g.OK != c.ok || !strings.Contains(strings.Join(g.Lines, "\n"), c.line) {
 				t.Fatalf("%+v", g)
 			}
 		})
 	}
-	if g := review.Gate(shipit.Defaults(), nil, nil, "anthropic"); g.OK {
+	if g := review.Gate(shipit.Defaults(), nil, nil, "anthropic", ""); g.OK {
 		t.Fatal("no native review must fail")
 	}
 	k, dir := kit(t, "")
@@ -287,10 +295,10 @@ func TestPolicyAndSkip(t *testing.T) {
 	if got, _ := review.Load(dir, review.Second); got == nil || got.BodyLine == "" {
 		t.Fatal("skip must be written")
 	}
-	if _, err := review.Triage(k.A, dir, review.Second, 0, 0, ""); err == nil {
+	if _, err := review.Triage(context.Background(), k.A, 7, dir, review.Second, 0, 0, ""); err == nil {
 		t.Fatal("a skipped review cannot be triaged")
 	}
-	if _, err := review.Triage(k.A, filepath.Join(dir, "none"), review.Native, 0, 0, ""); err == nil {
+	if _, err := review.Triage(context.Background(), k.A, 7, filepath.Join(dir, "none"), review.Native, 0, 0, ""); err == nil {
 		t.Fatal("no record")
 	}
 	if err := review.MarkRunning(k.A, 7, dir, review.Native, 42); err != nil {

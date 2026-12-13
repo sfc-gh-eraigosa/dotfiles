@@ -17,6 +17,7 @@ import (
 
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/gship/internal/app"
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/gship/internal/version"
+	"github.com/sfc-gh-eraigosa/dotfiles/sdk/gship/pkg/shipit"
 )
 
 // Sentinel errors main.go maps to exit codes.
@@ -61,6 +62,9 @@ type env struct {
 func (e *env) get() (*app.App, error) {
 	if e.app != nil {
 		return e.app, nil
+	}
+	if e.g.Repo != "" && !shipit.ValidRepo(e.g.Repo) {
+		return nil, usage("--repo %q is not a GitHub owner/name", e.g.Repo)
 	}
 	a, err := e.mk(e.g)
 	if err != nil {
@@ -126,6 +130,8 @@ proof signal differs (restore last known good).`,
 		},
 		RunE: func(c *cobra.Command, _ []string) error { return c.Help() },
 	}
+	// A bad flag is a usage error (exit 2), on every subcommand.
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return fmt.Errorf("%w: %v", ErrUsage, err) })
 	pf := root.PersistentFlags()
 	pf.BoolVar(&e.g.JSON, "json", false, "print JSON on stdout")
 	pf.StringVarP(&e.g.Repo, "repo", "R", "", "owner/name (default: the current directory's repo, or the PR URL's)")

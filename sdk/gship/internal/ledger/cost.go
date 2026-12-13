@@ -82,10 +82,14 @@ func (l Ledger) CostOf(ids []string, b Budget) (*Cost, error) {
 	}
 	if len(ids) == 1 && (b.USD > 0 || b.Tokens > 0) {
 		bs := &BudgetState{}
+		// With both caps set, the one nearer its limit decides.
 		if b.USD > 0 {
 			bs.By, bs.Used = "usd", c.Total.USD/b.USD
-		} else {
-			bs.By, bs.Used = "tokens", float64(c.Total.Tokens())/float64(b.Tokens)
+		}
+		if b.Tokens > 0 {
+			if u := float64(c.Total.Tokens()) / float64(b.Tokens); bs.By == "" || u > bs.Used {
+				bs.By, bs.Used = "tokens", u
+			}
 		}
 		switch {
 		case b.Stop > 0 && bs.Used >= b.Stop:

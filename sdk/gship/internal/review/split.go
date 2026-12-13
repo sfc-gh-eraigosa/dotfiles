@@ -3,6 +3,7 @@ package review
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -50,6 +51,16 @@ func Split(diff string, max int) []Part {
 			continue
 		}
 		hunks := splitBefore(s.text, "@@ ")
+		if len(hunks) < 2 {
+			// No hunks (a binary patch, a huge header): cut it by lines
+			// rather than drop it.
+			for _, l := range byLines(s.text, max) {
+				flush()
+				add(s.file, l)
+			}
+			flush()
+			continue
+		}
 		header := hunks[0]
 		for _, h := range hunks[1:] {
 			piece := header + h
@@ -136,17 +147,18 @@ type Verdict struct {
 // ErrNoVerdict means the output held no {verdict, concerns} object.
 var ErrNoVerdict = errors.New("no JSON verdict found in the reviewer's output")
 
-// ParseVerdict finds the last JSON object with a "verdict" key in out.
+// ParseVerdict reads the last JSON object with a "verdict" key in out. If
+// that object does not decode as a verdict, it is an error: an earlier
+// object (an example quoted in prose) never stands in for it. Concerns may
+// be objects or plain strings ("file:line: text").
 func ParseVerdict(out string) (Verdict, error) {
 	for i := strings.LastIndex(out, "{"); i >= 0; i = strings.LastIndex(out[:i], "{") {
-		var v Verdict
+		var probe map[string]json.RawMessage
 		dec := json.NewDecoder(strings.NewReader(out[i:]))
-		if err := dec.Decode(&v); err == nil && v.Verdict != "" {
-			v.Verdict = normVerdict(v.Verdict)
-			if v.Concerns == nil {
-				v.Concerns = []Concern{}
+		if err := dec.Decode(&probe); err == nil {
+			if _, ok := probe["verdict"]; ok {
+				return decodeVerdict(probe)
 			}
-			return v, nil
 		}
 		if i == 0 {
 			break
@@ -155,12 +167,41 @@ func ParseVerdict(out string) (Verdict, error) {
 	return Verdict{}, ErrNoVerdict
 }
 
+func decodeVerdict(m map[string]json.RawMessage) (Verdict, error) {
+	var v Verdict
+	if err := json.Unmarshal(m["verdict"], &v.Verdict); err != nil || strings.TrimSpace(v.Verdict) == "" {
+		return Verdict{}, fmt.Errorf("the verdict is not a non-empty string: %s", m["verdict"])
+	}
+	v.Verdict = normVerdict(v.Verdict)
+	v.Concerns = []Concern{}
+	if raw, ok := m["concerns"]; ok && string(raw) != "null" {
+		var items []json.RawMessage
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return Verdict{}, fmt.Errorf("concerns is not a list: %w", err)
+		}
+		for _, it := range items {
+			var c Concern
+			if err := json.Unmarshal(it, &c); err == nil && c.Text != "" {
+				v.Concerns = append(v.Concerns, c)
+				continue
+			}
+			var s string
+			if err := json.Unmarshal(it, &s); err == nil && strings.TrimSpace(s) != "" {
+				v.Concerns = append(v.Concerns, Concern{Text: s})
+				continue
+			}
+			return Verdict{}, fmt.Errorf("a concern is neither {file, line, text} nor a string: %s", it)
+		}
+	}
+	return v, nil
+}
+
+// normVerdict fails closed: anything that is not clearly an approval asks
+// for changes.
 func normVerdict(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "approve", "approved", "lgtm", "pass", "ok":
 		return "approve"
-	case "changes", "request_changes", "changes_requested", "request-changes", "fail", "block":
-		return "changes"
 	}
-	return "comment"
+	return "changes"
 }

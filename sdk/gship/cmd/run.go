@@ -121,7 +121,7 @@ func newStatusCmd(e *env) *cobra.Command {
 				sts = append(sts, st)
 			}
 			var v any = sts
-			if len(sts) == 1 {
+			if len(sts) == 1 && !all {
 				v = sts[0]
 			}
 			return e.emit(c.OutOrStdout(), v, func(w io.Writer) {

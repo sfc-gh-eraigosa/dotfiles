@@ -77,6 +77,16 @@ type Ledger struct {
 
 func (l Ledger) runDir(id string) string { return filepath.Join(l.Dir, id) }
 
+var idRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// checkID refuses a run id that could leave the runs folder.
+func checkID(id string) error {
+	if !idRe.MatchString(id) || strings.Contains(id, "..") {
+		return fmt.Errorf("%q is not a run id", id)
+	}
+	return nil
+}
+
 var slugRe = regexp.MustCompile(`[^a-z0-9]+`)
 
 func slug(s string) string {
@@ -107,8 +117,16 @@ func (l Ledger) Start(goal string, stages []string, first, owner string) (*Run, 
 	for _, s := range stages {
 		r.Stages = append(r.Stages, Stage{Name: s, State: "pending"})
 	}
-	if _, err := os.Stat(l.runDir(r.ID)); err == nil {
-		return nil, fmt.Errorf("run %s already exists", r.ID)
+	if err := os.MkdirAll(l.Dir, 0o750); err != nil {
+		return nil, err
+	}
+	// Mkdir, not Stat then write: two runs started in the same second with
+	// the same goal cannot both claim the folder.
+	if err := os.Mkdir(l.runDir(r.ID), 0o750); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil, fmt.Errorf("run %s already exists", r.ID)
+		}
+		return nil, err
 	}
 	if err := state.WriteJSON(filepath.Join(l.runDir(r.ID), "run.json"), r); err != nil {
 		return nil, err
@@ -121,6 +139,9 @@ func (l Ledger) Start(goal string, stages []string, first, owner string) (*Run, 
 
 // Load reads a run.
 func (l Ledger) Load(id string) (*Run, error) {
+	if err := checkID(id); err != nil {
+		return nil, err
+	}
 	var r Run
 	if err := state.ReadJSON(filepath.Join(l.runDir(id), "run.json"), &r); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -135,6 +156,12 @@ func (l Ledger) Load(id string) (*Run, error) {
 func (l Ledger) Update(id string, e Event) (*Run, error) {
 	if e.State != "" && !slices.Contains(States, e.State) {
 		return nil, fmt.Errorf("--state must be one of %s", strings.Join(States, ", "))
+	}
+	if e.TokensIn < 0 || e.TokensOut < 0 || e.USD < 0 {
+		return nil, errors.New("tokens and usd cannot be negative")
+	}
+	if _, err := l.Load(id); err != nil { // the run exists before its lock is made
+		return nil, err
 	}
 	lock, err := state.Acquire(filepath.Join(l.runDir(id), "lock"), 10*time.Second)
 	if err != nil {
@@ -181,11 +208,11 @@ func (l Ledger) Update(id string, e Event) (*Run, error) {
 	if e.Next != "" {
 		r.Next = e.Next
 	}
-	if e.Blocker != "" {
-		r.Blockers = append(r.Blockers, e.Blocker)
-	}
 	if e.Unblock {
 		r.Blockers = nil
+	}
+	if e.Blocker != "" {
+		r.Blockers = append(r.Blockers, e.Blocker)
 	}
 	if e.PR != "" && !slices.Contains(r.PRs, e.PR) {
 		r.PRs = append(r.PRs, e.PR)
@@ -203,6 +230,9 @@ func (l Ledger) Update(id string, e Event) (*Run, error) {
 
 // Events reads a run's events.
 func (l Ledger) Events(id string) ([]Event, error) {
+	if err := checkID(id); err != nil {
+		return nil, err
+	}
 	f, err := os.Open(filepath.Join(l.runDir(id), "events.jsonl")) // #nosec G304 -- gship's own ledger
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil

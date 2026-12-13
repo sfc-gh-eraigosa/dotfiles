@@ -46,29 +46,34 @@ func Dir(ctx context.Context, a *app.App, pr, n int) (string, error) {
 	if tmpl == "" || a.Evidence != "" {
 		tmpl = evid + "attempt-<N>/"
 	}
+	if !strings.Contains(tmpl, "<N>") {
+		return "", fmt.Errorf("record.path %q has no <N>: every attempt needs its own folder", tmpl)
+	}
 	vars["N"] = strconv.Itoa(n)
 	p := state.Fill(tmpl, vars)
 	if strings.Contains(p, "<") {
 		return "", fmt.Errorf("record.path %q has a placeholder the evidence folder does not supply", a.Cfg.Record.Path)
 	}
-	return filepath.Join(a.Root, filepath.FromSlash(p)), nil
+	return state.Within(a.Root, p)
 }
 
-// Next returns the next attempt number (1 + the highest attempt-N found).
+// Next returns the next attempt number: the first N whose record.json does
+// not exist yet. It probes record.path itself, so a custom layout counts the
+// same way as the default attempt-<N>/.
 func Next(ctx context.Context, a *app.App, pr int) (int, error) {
-	d, err := Dir(ctx, a, pr, 0)
-	if err != nil {
-		return 0, err
-	}
-	parent := filepath.Dir(d)
-	entries, _ := os.ReadDir(parent)
-	max := 0
-	for _, e := range entries {
-		if n, err := strconv.Atoi(strings.TrimPrefix(e.Name(), "attempt-")); err == nil && strings.HasPrefix(e.Name(), "attempt-") && n > max {
-			max = n
+	for n := 1; ; n++ {
+		d, err := Dir(ctx, a, pr, n)
+		if err != nil {
+			return 0, err
+		}
+		_, err = os.Stat(filepath.Join(d, "record.json"))
+		if errors.Is(err, os.ErrNotExist) {
+			return n, nil
+		}
+		if err != nil {
+			return 0, err
 		}
 	}
-	return max + 1, nil
 }
 
 // Options for Fail.
@@ -98,9 +103,16 @@ func Fail(ctx context.Context, a *app.App, pr int, stateDir string, o Options) (
 		at.Good = lkg.Readings
 	}
 	if !o.NoRead {
-		at.Failing = signal.Take(ctx, a.R, soak.LKGSpecs(a.Cfg), a.Root, map[string]string{"PR": strconv.Itoa(pr)}, a.Now)
+		vars := map[string]string{"PR": strconv.Itoa(pr), "N": strconv.Itoa(pr)}
+		at.Failing = signal.Take(ctx, a.R, soak.LKGSpecs(a.Cfg), a.Root, vars, a.Now)
 		if len(at.Checks) == 0 {
-			for _, r := range at.Failing {
+			// The proof (record check) reads the soak's verify signals, so the
+			// failing checks are named from those, not from last_known_good's.
+			verify := at.Failing
+			if len(a.Cfg.Revert.LastKnownGood) > 0 {
+				verify = signal.Take(ctx, a.R, signal.Specs(a.Cfg), a.Root, vars, a.Now)
+			}
+			for _, r := range verify {
 				if r.Ran() && r.Exit != 0 {
 					at.Checks = append(at.Checks, r.Name)
 				}
@@ -135,7 +147,11 @@ func Fail(ctx context.Context, a *app.App, pr int, stateDir string, o Options) (
 }
 
 func fixDiff(ctx context.Context, a *app.App, p string) (string, error) {
-	if b, err := os.ReadFile(p); err == nil { // #nosec G304 -- a path the agent names
+	file := p
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(a.Root, file)
+	}
+	if b, err := os.ReadFile(file); err == nil { // #nosec G304 -- a path the agent names
 		s := string(b)
 		if strings.HasPrefix(s, "diff ") || strings.HasPrefix(s, "--- ") || strings.HasPrefix(s, "From ") {
 			return s, nil
@@ -185,6 +201,9 @@ func Stamp(ctx context.Context, a *app.App, pr, n int, event string) (*Attempt, 
 	if err != nil {
 		return nil, err
 	}
+	if at.Times == nil {
+		at.Times = map[string]time.Time{}
+	}
 	at.Times[event] = a.Now().UTC()
 	return at, state.WriteJSON(filepath.Join(dir, "record.json"), at)
 }
@@ -215,6 +234,15 @@ func Check(ctx context.Context, a *app.App, pr int, stateDir string) (*Proof, er
 	}
 	if s == nil {
 		p.Status, p.Lines = "no-data", []string{"no soak recorded yet for this PR"}
+		return p, nil
+	}
+	failedAt := at.Times["failed"]
+	if failedAt.IsZero() {
+		return nil, fmt.Errorf("attempt %d has no failure time", at.N)
+	}
+	if !s.StartedAt.After(failedAt) {
+		// Only a soak of the re-shipped change proves the fix.
+		p.Status, p.Lines = "no-data", []string{"the soak on record started before the failure; start a new one after the re-ship (gship soak start)"}
 		return p, nil
 	}
 	type when struct {

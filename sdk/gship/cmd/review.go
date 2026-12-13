@@ -81,14 +81,18 @@ Without --wait the run detaches; poll gship review status <PR>.`,
 				if err := review.MarkRunning(a, pr, dir, stage, 0); err != nil {
 					return err
 				}
-				child := append(append([]string{}, os.Args[1:]...), "--wait")
 				logPath := filepath.Join(dir, "review-"+stage+".log")
-				pid, err := review.Detach(a.Self, child, a.Root, logPath)
+				// The child runs where this command ran, so it finds the same
+				// config and relative paths; it writes its own running record
+				// (with its PID) as it starts.
+				wd, err := os.Getwd()
 				if err != nil {
-					return err
+					wd = a.Root
 				}
-				if r, _ := review.Load(dir, stage); r != nil && r.Status == review.Running && r.PID == 0 {
-					_ = review.MarkRunning(a, pr, dir, stage, pid)
+				pid, err := review.Detach(a.Self, childArgs(os.Args[1:]), wd, logPath)
+				if err != nil {
+					_ = review.MarkFailed(a, pr, dir, stage, "could not start the background run: "+err.Error())
+					return err
 				}
 				out := map[string]any{"pr": pr, "stage": stage, "status": "running", "pid": pid, "log": relOrAbs(a.Root, logPath)}
 				return e.emit(c.OutOrStdout(), out, func(w io.Writer) {
@@ -142,7 +146,7 @@ Without --wait the run detaches; poll gship review status <PR>.`,
 					r.Status, r.BodyLine = "died", r.Stage+" review process "+fmt.Sprint(r.PID)+" is gone; run it again"
 				}
 			}
-			g := review.Gate(a.Cfg, nat, sec, review.AuthorFamily(a.Cfg, e.g.Author))
+			g := review.Gate(a.Cfg, nat, sec, e.g.Author, review.HeadSHA(ctx(c), a, pr))
 			out := map[string]any{"pr": pr, "native": nat, "second": sec, "second_mode": a.Cfg.Review.Second.Mode, "gate": g}
 			return e.emit(c.OutOrStdout(), out, func(w io.Writer) {
 				fmt.Fprintf(w, "PR %d reviews (second review policy: %s)\n", pr, a.Cfg.Review.Second.Mode)
@@ -166,11 +170,11 @@ Without --wait the run detaches; poll gship review status <PR>.`,
 		Short: "Record what was done with each concern (every concern fixed or rejected)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
-			a, _, dir, err := prep(c, args[0])
+			a, pr, dir, err := prep(c, args[0])
 			if err != nil {
 				return err
 			}
-			rec, err := review.Triage(a, dir, tStage, fixed, rejected, note)
+			rec, err := review.Triage(ctx(c), a, pr, dir, tStage, fixed, rejected, note)
 			if err != nil {
 				return usage("%v", err)
 			}
@@ -217,7 +221,7 @@ Without --wait the run detaches; poll gship review status <PR>.`,
 			if provider == "" || family == "" || len(files) == 0 {
 				return usage("--provider, --family and --file are required")
 			}
-			rec, err := review.Ingest(a, pr, dir, iStage, provider, family, files)
+			rec, err := review.Ingest(ctx(c), a, pr, dir, iStage, provider, family, e.g.Author, files)
 			if rec == nil {
 				return usage("%v", err)
 			}
@@ -233,10 +237,24 @@ Without --wait the run detaches; poll gship review status <PR>.`,
 	ingest.Flags().StringVar(&iStage, "stage", "second", "native | second")
 	ingest.Flags().StringVar(&provider, "provider", "", "provider name")
 	ingest.Flags().StringVar(&family, "family", "", "provider family")
-	ingest.Flags().StringSliceVar(&files, "file", nil, "raw output file(s), one per part")
+	ingest.Flags().StringArrayVar(&files, "file", nil, "raw output file(s), one per part")
 
 	c.AddCommand(run, status, triage, skip, ingest)
 	return c
+}
+
+// childArgs is this command's arguments plus --wait, placed before a "--"
+// so it stays a flag.
+func childArgs(args []string) []string {
+	out := make([]string, 0, len(args)+1)
+	for i, x := range args {
+		if x == "--" {
+			out = append(out, "--wait")
+			return append(out, args[i:]...)
+		}
+		out = append(out, x)
+	}
+	return append(out, "--wait")
 }
 
 func printReview(w io.Writer, r *review.Record, dir string, a *app.App) {
