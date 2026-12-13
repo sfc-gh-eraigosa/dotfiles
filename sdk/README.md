@@ -34,6 +34,7 @@ go install github.com/sfc-gh-eraigosa/dotfiles/sdk/gss@latest
 | **[gdash](#-gdash--your-grafana-dashboards-in-the-terminal)** | The graphs you need live in a browser tab | Grafana dashboards as braille charts and meters, read-only |
 | **[gcfg](#-gcfg--repo-settings-that-live-in-git)** | Someone changed a repo setting and nobody knows who | GitHub settings as code: export, verify in CI, apply on purpose |
 | **[ghapp](#-ghapp--an-admin-token-that-expires-by-itself)** | A workflow needs admin rights and `GITHUB_TOKEN` hasn't got them | GitHub App credentials: one browser round-trip, hour-long tokens |
+| **[gship](#-gship--ship-by-the-rules-not-by-memory)** | An agent is about to merge and deploy | The /shipit engine: reviews, gates, merge rules, soak and records as commands with exit codes |
 | **[libs](#-libs--the-shared-foundation)** | You're writing tool #8 | Shared logging: rotation, capture, XDG paths |
 
 ---
@@ -586,6 +587,92 @@ binary at all: put the App id and key in repository secrets and mint the token
 with `actions/create-github-app-token`.
 
 → [Agent context](./ghapp/AGENTS.md) · [module README](./ghapp/README.md)
+
+---
+
+## 🚢 `gship` — ship by the rules, not by memory
+
+> The `/shipit` skill decides; gship checks. Reviews, land gates, merge rules,
+> the soak and the failure records become commands with exit codes and JSON.
+
+**The problem.** A delivery workflow written as prose drifts. "Both reviews
+are in the PR body", "never merge on pending", "the second reviewer is never
+the family that wrote the code", "restore, then retry at most twice": each is a
+rule an agent re-derives from memory on every run, and a busy run skips one.
+Nothing records that it held, so nobody can tell afterwards whether it did.
+
+**What it does about it.** gship runs the mechanical half and leaves the
+judgment to the skill. It validates `.shipit.yaml` and **refuses** any key that
+waives the native review, the user's word to merge, a hook, the gff gate or a
+land gate. It **conducts** the reviews: the native one headless with a thinking
+model, the second one by a different model family, the diff split into prompts
+that finish, each part answering a JSON verdict, written to a record. `gship
+gates` reads those records (never free text), the required checks, the evidence,
+the merge rules of a `solo` or `team` profile, the ship check and the soak, and
+prints every command it ran with its output. `gship merge` runs the merge only
+when all of that holds, and from an agent only with the user's word for that
+PR. After the ship, `gship soak` re-reads every ten minutes and exits 3 on the
+first difference, so the restore starts on a signal, not a hunch. A run ledger
+gives the person a status line while sub-agents work.
+
+**Reach for it when:**
+
+- An agent is about to merge or deploy and you want the rules checked, not recalled
+- You want the second review to come from another model family, every time, recorded
+- One person and a team should run the same workflow with different merge rules
+- A ship went wrong and you need the failing signal, the fix and the proof in one place
+
+```console
+$ cat bad.yaml
+profile: team
+merge:
+  approval: none
+retry:
+  max: 5
+skip_hooks: true
+gates: [ci, reviews]
+review:
+  native:
+    mode: off
+  second:
+    mode: off
+foo: 1
+$ gship config check --file bad.yaml
+config: bad.yaml (profile team)
+resolved: native review required; second review required; 1 human approvals; merge.who any-maintainer via command
+refused  merge.approval (line 3): merge.approval: the user's word for merge and deploy is never waived; key ignored
+refused  retry.max (line 5): retry.max 5 is above 2; more needs the user's word, not the config; key ignored
+refused  skip_hooks (line 6): hooks are never skipped; key ignored
+refused  gates (line 7): gates must keep all five land gates in order (reviews, ci, evidence, shipped, soak), got [ci reviews]; key ignored
+refused  review.native.mode (line 10): review.native.mode is always required (no PR merges unreviewed by its builder), got "off"; key ignored
+unknown  foo (line 13): unknown key `foo`, ignored
+invalid  review.second.reason: review.second.mode "off" needs a reason; treated as required
+REFUSED: 5 refused, 1 invalid, 1 unknown, 0 warnings
+gship: usage: config refused: merge.approval, retry.max, skip_hooks, gates, review.native.mode, review.second.reason
+exit 2
+
+$ gship providers pick --author claude
+author family: anthropic
+chosen: grok
+order:
+  1. ok   grok   xai      skill conductor-second-review (run by the agent; not probed)
+  2. ok   agy    google   skill conductor-second-review (run by the agent; not probed)
+  3. ok   local  alibaba  skill conductor-second-review (run by the agent; not probed)
+exit 0
+
+```
+
+`gship gates <PR>` against a real merged PR, with `--keep-going`, is in the
+[module README](./gship/README.md#real-runs).
+
+**Gotchas.** Gate 4 needs a `ship.rules[].check` (a command and the string it
+must print, such as the merge commit); without one gship says it cannot confirm
+the artifact and the gate fails. A second-review provider that is a skill (not a
+CLI) is handed back to the agent and recorded with `gship review ingest`. State
+lives in `.gship/` beside the evidence; keep it out of git. Exit codes are the
+contract: **0** ok, **1** a gate or rule failed, **2** refused, **3** restore.
+
+→ [Agent context](./gship/AGENTS.md) · [module README](./gship/README.md) · [skill map](./gship/docs/skill-map.md)
 
 ---
 

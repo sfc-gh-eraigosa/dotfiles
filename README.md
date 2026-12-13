@@ -34,6 +34,7 @@ meant.*
 | [`wol`](sdk/README.md#-wol--turn-it-on-from-anywhere) | The machine you need is powered off |
 | [`gcfg`](sdk/README.md#-gcfg--repo-settings-that-live-in-git) | Someone changed a repo setting and nobody knows who |
 | [`ghapp`](sdk/README.md#-ghapp--an-admin-token-that-expires-by-itself) | A workflow needs admin rights `GITHUB_TOKEN` hasn't got |
+| [`gship`](sdk/README.md#-gship--ship-by-the-rules-not-by-memory) | An agent is about to merge and deploy |
 | [`libs`](sdk/README.md#-libs--the-shared-foundation) | You're writing tool #8 |
 
 → **[What each tool solves, with demos](sdk/README.md)**
@@ -81,7 +82,7 @@ available in each.
 
 | Path | Description |
 | :--- | :--- |
-| [`sdk/`](sdk/README.md) | **Go tools** — `gss`, `tmux-mgr`, `gsl`, `fleet`, `gff`, `wlink`, `wol`, `gcfg`, `ghapp`, `libs`. |
+| [`sdk/`](sdk/README.md) | **Go tools** — `gss`, `tmux-mgr`, `gsl`, `fleet`, `gff`, `wlink`, `wol`, `gcfg`, `ghapp`, `gship`, `libs`. |
 | `opt/bin/` · `opt/profiles/` | Utility scripts (on `$PATH`) and shell configuration. |
 | `src/` | Non-Go tooling and agent skills. |
 | [`ai/`](ai/) | Assistant config: skills, hooks, teams, plugin manifest. |
@@ -99,6 +100,7 @@ available in each.
 | `gss push` | Safely backup, sync, and push |
 | `fleet status` · `fleet tui` | Which hosts are out of sync · interactive dashboard |
 | `gcfg verify` · `gcfg apply` | Is this repo configured as declared · make it so |
+| `gship gates <PR>` · `gship merge <PR>` | Is this PR ready, with evidence · merge it only if every rule holds |
 
 ---
 

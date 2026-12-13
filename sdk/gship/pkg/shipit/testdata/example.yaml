@@ -1,0 +1,215 @@
+# .shipit.yaml — how /shipit works in this repo.
+#
+# Copy to the repo root as .shipit.yaml (or to .claude/shipit.yaml). Every key is
+# optional: a missing key means /shipit discovers that part from the repo's
+# AGENTS.md, as it does with no file at all. `/shipit init` writes a starter from
+# what AGENTS.md already says.
+#
+# The config describes the repo and can add checks and gates. It can never turn
+# off the human's word for merge and deploy, the privacy hook (or any hook), the
+# gff gate, the stage 5 reviews, or any of the five land gates. A key that tries is
+# refused and reported; an unknown key is reported and ignored.
+# Never put a credential in this file.
+
+# How work starts and is saved. start and add run from the checkout's directory
+# (they create the worktree); every other command runs from inside the worktree.
+# Each is its own command. <name>, <purpose>, <description>, <file> are filled in by /shipit.
+workers:
+  never_main: true                       # never edit, branch or commit in the main checkout
+  start: gss feature start <name> --description "<description>"
+  add: gss feature worker add --feature <name> --purpose <purpose> --description "<description>"
+  save: gss feature checkpoint           # fetch, rebase, push, create/update the draft PR
+  body: gss feature checkpoint --body-from <file>
+  rebase: gss feature rebase
+  restack: gss feature restack <worker> --onto <base>
+  merged: gss feature merged
+
+# The planning skill for a large or ambiguous goal (stage 1).
+plan_skill: writing-plans
+
+# Show-and-tell evidence (stage 4).
+demo:
+  skill: demo                            # or: path: "demos/<date>-<slug>/README.md"
+  required: true                         # for implementation PRs
+  exempt:                                # path globs whose PRs need no demo
+    - "docs/**"
+    - "**/*.md"
+
+# Commands that must pass in stage 3 and again in stage 6.
+checks:
+  - name: unit tests
+    run: make test
+  - name: lint
+    run: make lint
+
+# Stage 4: how to run the real thing, and where its evidence goes.
+validate:
+  run: "make run, then exercise the change in a browser or the CLI"
+  evidence: "demos/<date>-<slug>/evidence/"
+
+review:
+  native:                                # stage 5(a)
+    command: /code-review high <PR>
+    after: pr-exists                     # only after the PR exists
+    # model and effort: models.native-review below (one place)
+  second:                                # stage 5(c): never the family that wrote the code
+    # Ranked: the first provider whose family differs from the author's and that
+    # answers wins; an unavailable or rate-limited one falls to the next; the
+    # author's family is never used. Record which provider answered.
+    # mode: required (default) | optional | off. Not required needs a reason;
+    # off passes the reviews gate as "skipped by policy: <reason>", written into
+    # the evidence and the PR body. The native review cannot be turned off.
+    mode: required
+    # reason: "only when mode is optional or off"
+    providers:
+      - name: grok
+        family: xai
+        command: "grok -p"               # prompt on stdin; or: skill: <a repo skill>
+        host: ""                         # where it must run, if not here
+        max_prompt_kb: 20
+        timeout: 45m
+        max_calls_per_hour: 12
+      - name: agy
+        family: google
+        command: "agy -p"
+        max_prompt_kb: 20
+        timeout: 45m
+      - name: local
+        family: alibaba                  # the local model's maker (qwen here), never "local"
+        command: "ollama run qwen3:32b"  # a smaller model: focused prompts, one concern each
+        max_prompt_kb: 12
+        timeout: 30m
+
+# Solo or team: a preset for the review and merge rules; explicit keys override it.
+#
+#                                 solo                     team
+#   rules.review.human.required   0                        1
+#   rules.review.human.self_approve true                   false
+#   rules.review.human.codeowners false                    true (with a CODEOWNERS file)
+#   merge.who                     author                   any-maintainer
+#   merge.require                 checks, up_to_date       checks, up_to_date,
+#                                                          no_unresolved_threads, approvals: 1
+#   ship.when                     after-merge              after-merge (or on-tag)
+#
+# Whatever the profile, an agent merges only on the user's explicit word for that
+# PR. The mechanics move to gship (gship gates, gship merge) once it lands.
+profile: solo
+
+rules:
+  review:
+    human:
+      required: 0                        # team: 1 or more
+      self_approve: true                 # team: false
+      codeowners: false                  # team: true
+  merge:
+    method: squash                       # squash | merge | rebase
+
+# Stage 6.
+merge:
+  via: queue                             # queue | gh (gh pr merge --<method>) | command
+  label: ready-for-merge                 # the queue's label
+  command: gss feature pr --ready --merge
+  who: author                            # author | any-maintainer | human-only
+  require:
+    - checks                             # every required check green
+    - up_to_date                         # with the base branch
+    - no_unresolved_threads              # team
+    # - labels: [ready-for-merge]
+    # - no_p0_alert: "a command that exits 0 when no P0 alert fires"
+    # - approvals: 1                     # team
+  approval: "gff get --source com.github.sfc-gh-eraigosa.dotfiles gss.approval-token.enabled; when true the operator writes the token"
+
+# Stage 7. Each changed path goes to its first matching rule; every rule that gets a
+# path runs. A rule's `shipped` (else ship.shipped) says what done means (gate 4).
+ship:
+  when: after-merge                      # after-merge | on-tag | manual
+  rules:
+    - paths: ["web/**", "images/defs/web.yaml"]
+      command: "make -C images publish NAME=web"
+      shipped: "image published, digest pinned, the served revision equals the merge commit"
+    - paths: ["docs/**"]
+      shipped: "merged (nothing is served)"
+  shipped: "the artifact exists and matches the merged commit"
+
+# Stage 8 checks; also what each soak re-check runs.
+verify:
+  health: ["/livez", "/readyz"]
+  revision: "build_info revision equals the merged commit"
+  marker: "grep the served bundle for a string only this change contains"
+  browser: "one real interaction, with a screenshot"
+
+# Restore the last known good state on any failure. `last_known_good` says how to
+# read what is live before shipping (recorded in the PR evidence and the report);
+# `steps` is the restore recipe. Default: a new commit putting the recorded pin
+# back, checkpoint, queue, wait for the rollout, re-run verify and prove it matches
+# the recorded good reading. A restore needs no approval beyond the original merge
+# word; anything more than the recorded state is a new change.
+revert:
+  last_known_good:
+    - "git rev-parse origin/main"
+    - "the digest and tag pinned in images/images.lock.yaml for the image"
+    - "one verify reading (health, build_info revision)"
+  steps:
+    - "a new worker from fresh main; put the recorded tag and digest back"
+    - "gss feature checkpoint, then gss feature pr --ready --merge"
+    - "wait for the rollout; re-run verify; prove it matches the recorded reading"
+
+# After a restore: diagnose, fix in a new worker, run stages 3-5, retry the ship.
+# The user's word to ship covers retries of the same change within max.
+retry:
+  max: 2                                 # attempts after the original ship (3 ships at most)
+
+# Where failure records go: failing gate, raw logs, good vs failing reading,
+# fix diff, timestamps. <N> is the attempt number.
+record:
+  path: "demos/<date>-<slug>/evidence/attempt-<N>/"
+
+# Gate 5: re-validate every `every` until `total` has passed since it went live.
+soak:
+  every: 10m
+  total: 30m
+
+# The five land gates are always on and run in this order. Extra gates may be added.
+gates:
+  - reviews
+  - ci
+  - evidence
+  - shipped
+  - soak
+  # Extra gates run before the merge, with gates 1 to 3:
+  # - name: changelog entry
+  #   run: "git diff --name-only origin/main...HEAD | grep -q CHANGELOG.md"
+
+# Extra fields for the final report.
+report:
+  - "deploy URL"
+
+# Repo-specific gotchas: read before stage 2 and passed to every sub-agent.
+hazards:
+  - "Run each gss feature command on its own, from inside the worktree."
+
+# Model per job: {model, effort, max_agents}. A cheap default for survey, writing
+# and status; a thinking model only for reviews, triage and hard code. Review rows
+# cannot be dropped.
+models:
+  explore:       {model: sonnet, effort: low, max_agents: 3}
+  write-unit:    {model: sonnet, effort: medium, max_agents: 6}
+  hard-code:     {model: opus, effort: high, max_agents: 2}
+  native-review: {model: opus, effort: high, max_agents: 1}
+  second-review: {model: provider, effort: high, max_agents: 6}   # per review.second.providers
+  verify:        {model: sonnet, effort: low, max_agents: 2}
+  triage:        {model: opus, effort: medium, max_agents: 2}
+  status:        {model: sonnet, effort: low, max_agents: 1}
+
+# Spend for one run: usd or tokens. warn at 80% (said in the status line), stop and
+# ask at 100%. The report shows cost per stage and gship cost's suggestions.
+budget:
+  usd: 25
+  warn: 80%
+  stop: 100%
+
+# The main session posts one status line per tick, only when something changed:
+# what is happening and what needs a human. The run ledger (gship run/status/brief)
+# holds the state; every sub-agent notes the start and end of its unit there.
+status:
+  every: 10m
