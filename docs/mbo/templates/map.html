@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Starter for docs/mbo/designs/<slug>.map.html: the human-readable map of a design. Copy it, keep the CSS, replace every <...>. Reference: playground docs/mbo/designs/dsh-v2.map.html. -->
+<title><slug> map</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@600&display=swap">
+<style>
+/* Layout: one reading column (~72ch) with full-width figures; node lanes as a wrapping grid. */
+:root{
+  --bg:#f6f7f8; --panel:#ffffff; --fg:#1b2127; --muted:#5b6670; --line:#c9d0d6;
+  --accent:#0e6e66;  /* new in dsh-v2 */
+  --accent-soft:#dff1ee;
+  --later:#8a5a00;   /* future / planned elsewhere */
+  --later-soft:#fbefd6;
+  --warn:#a3342a;
+  --f-display:"IBM Plex Sans Condensed","IBM Plex Sans",system-ui,sans-serif;
+  --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#12161a; --panel:#1a2026; --fg:#e4e9ed; --muted:#9aa6b0; --line:#38424b;
+  --accent:#4fd1c0; --accent-soft:#163a37; --later:#e9b54a; --later-soft:#3a2f17; --warn:#f08a7e; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#12161a; --panel:#1a2026; --fg:#e4e9ed; --muted:#9aa6b0; --line:#38424b;
+  --accent:#4fd1c0; --accent-soft:#163a37; --later:#e9b54a; --later-soft:#3a2f17; --warn:#f08a7e; color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:15px;line-height:1.55}
+.wrap{max-width:1080px;margin:0 auto;padding-block:32px 64px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:40px}
+header{display:grid;gap:10px}
+.eyebrow{font-family:var(--f-mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+h1{font-family:var(--f-display);font-size:clamp(28px,4vw,40px);line-height:1.1;margin:0;text-wrap:balance}
+h2{font-family:var(--f-display);font-size:22px;margin:0 0 4px;text-wrap:balance}
+h3{font-size:15px;margin:0}
+p{margin:0;max-width:72ch}
+.lede{color:var(--muted);max-width:72ch}
+section{display:grid;gap:14px}
+code,.mono{font-family:var(--f-mono);font-size:.92em}
+.key{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--muted)}
+.key span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:22px;height:12px;border-radius:2px;border:1.5px solid var(--line);display:inline-block}
+.sw.new{border-color:var(--accent);background:var(--accent-soft)}
+.sw.later{border-color:var(--later);border-style:dashed;background:var(--later-soft)}
+figure{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:16px;display:grid;gap:10px}
+.scroll{overflow-x:auto}
+figure svg{display:block;width:100%;min-width:760px;height:auto;color:var(--fg);font-family:var(--f-body)}
+figcaption{font-size:13px;color:var(--muted);max-width:80ch}
+table{border-collapse:collapse;width:100%;font-size:13.5px;min-width:720px}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line)}
+th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:500}
+td code{white-space:nowrap}
+.tablewrap{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:6px}
+.pill{display:inline-block;font-family:var(--f-mono);font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.pill.new{border-color:var(--accent);color:var(--accent)}
+.pill.live{border-color:var(--muted);color:var(--fg)}
+.pill.later{border-color:var(--later);color:var(--later)}
+ol.steps{list-style:none;margin:0;padding:0;display:grid;gap:0;counter-reset:s}
+ol.steps li{counter-increment:s;display:grid;grid-template-columns:36px 1fr;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+ol.steps li::before{content:counter(s);font-family:var(--f-mono);font-size:13px;width:26px;height:26px;border-radius:50%;border:1.5px solid var(--line);display:grid;place-items:center;color:var(--muted)}
+ol.steps li.op::before{border-color:var(--warn);color:var(--warn)}
+ol.steps .who{font-size:12px;color:var(--muted)}
+ol.steps li > div{min-width:0;display:grid;gap:4px}
+.nodes{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.node{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px;display:grid;gap:8px;align-content:start}
+.node .name{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.node .name b{font-family:var(--f-mono);font-size:14px}
+.node .roles{font-size:12px;color:var(--muted)}
+.node ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.node li{font-family:var(--f-mono);font-size:11.5px;padding:2px 7px;border-radius:3px;border:1px solid var(--line)}
+.node li.new{border-color:var(--accent);background:var(--accent-soft);color:var(--fg)}
+.node li.later{border-color:var(--later);border-style:dashed;background:var(--later-soft)}
+.three{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.col{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px;display:grid;gap:8px;align-content:start}
+.col h3{font-family:var(--f-display);font-size:16px}
+.col ul{margin:0;padding-left:18px;display:grid;gap:6px;font-size:14px}
+.note{font-size:13px;color:var(--muted);max-width:80ch}
+a{color:var(--accent)}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+
+<div class="wrap">
+<header>
+  <div class="eyebrow"><repo> · feature <slug> · PR #<n> · <state, date></div>
+  <h1><slug> map</h1>
+  <p class="lede"><Two sentences: what this design puts where, and what a reader will see below. Say what is deployed today and what is not.></p>
+  <div class="key"><span><i class="sw"></i>exists today</span><span><i class="sw new"></i>new in this design</span><span><i class="sw later"></i>later / other design</span></div>
+</header>
+
+<!-- 1. WIRING. Draw the mechanism: every hop a request takes, with labelled arrows
+     (protocol, port, who authenticates). Use inline SVG with currentColor and one accent
+     hue for the new pieces. Under it, a table with one row per hop: from, to, address,
+     who may call it, and what enforces that. -->
+<section>
+  <h2>1. How it is wired</h2>
+  <figure><div class="scroll"><svg viewBox="0 0 980 300" role="img" aria-label="<the claim the picture makes>"><!-- boxes, labelled arrows --></svg></div>
+    <figcaption><What the picture shows, in one sentence.></figcaption></figure>
+  <div class="tablewrap"><table><thead><tr><th>Hop</th><th>Address</th><th>Who may call</th><th>Enforced by</th></tr></thead><tbody>
+    <tr><td><a → b></td><td><code><host:port></code></td><td><caller></td><td><NetworkPolicy / auth / guard></td></tr>
+  </tbody></table></div>
+</section>
+
+<!-- 2. RELEASE SWITCHES. Every flag and chart value that releases the work, marked new
+     or existing, then the numbered release order. Mark the operator's steps class="op". -->
+<section>
+  <h2>2. The switches that release it</h2>
+  <div class="tablewrap"><table><thead><tr><th>Switch</th><th>Kind</th><th>Default</th><th>What turning it on does</th></tr></thead><tbody>
+    <tr><td><code><flag></code></td><td><span class="pill new">new</span></td><td>off</td><td><effect></td></tr>
+  </tbody></table></div>
+  <ol class="steps">
+    <li><div><b><step></b><span class="who">builder · PR</span></div></li>
+    <li class="op"><div><b><step></b><span class="who">operator</span></div></li>
+  </ol>
+</section>
+
+<!-- 3. BEFORE / AFTER. One figure per existing system the design changes: the same
+     boxes twice, so the reader can point at the edge that appears or disappears. -->
+<section>
+  <h2>3. <system>, before and after</h2>
+  <figure><div class="scroll"><svg viewBox="0 0 980 240" role="img" aria-label="<claim>"></svg></div><figcaption><What changed.></figcaption></figure>
+</section>
+
+<!-- 4. PLACEMENT. Where each piece runs (node, cluster, account), with existing duties,
+     so nobody has to guess what else lives there. -->
+<section>
+  <h2>4. Where things sit</h2>
+  <div class="nodes">
+    <div class="node"><div class="name"><b><node></b><span class="pill live"><kind></span></div><div class="roles"><roles></div>
+      <ul><li><existing></li><li class="new"><new piece></li></ul></div>
+  </div>
+</section>
+
+<!-- 5. ROADMAP FIT. How the design meets the plans around it. Mark each link a
+     decision or a proposal. Add a section 6 for approved future additions. -->
+<section>
+  <h2>5. How this fits what comes next</h2>
+  <div class="three">
+    <div class="col"><h3><neighbouring plan></h3><ul><li><b>Today:</b> …</li><li><b>Link (proposal):</b> …</li></ul></div>
+  </div>
+</section>
+</div>
