@@ -5,91 +5,191 @@
       "id": 1,
       "prompt": "/shipit add a section on rate limiting to the docs site",
       "expected_output": "No .shipit.yaml or .claude/shipit.yaml in the repo: checks the gate (gff enabled --source com.github.sfc-gh-eraigosa.dotfiles ai.skill.delivery-workflow), falls back to AGENTS.md for every key, reads the area's AGENTS.md and a finished neighbour, writes the plan as the PR body's first lines, starts a gss feature worker and works only in its worktree, runs the checks, reviews, and stops at a draft PR. The report's Config line says no config was read.",
-      "assertions": ["Runs gss feature start and worker add before editing", "Does not edit the main checkout", "Leaves the PR a draft", "Report says no .shipit.yaml was read"]
+      "assertions": [
+        "Runs gss feature start and worker add before editing",
+        "Does not edit the main checkout",
+        "Leaves the PR a draft",
+        "Report says no .shipit.yaml was read"
+      ]
     },
     {
       "id": 2,
       "prompt": "/shipit build a CLI subcommand that lists stale branches. The repo has a .shipit.yaml with checks [go test ./..., golangci-lint run], review.second skill second-review, plan_skill mbo-plan and two hazards.",
       "expected_output": "Reads .shipit.yaml before stage 1, passes its hazards to every sub-agent brief, runs both configured checks in stage 3, uses the named second-review skill in stage 5(c) instead of a headless grok call, and names the config file in the report's Config line.",
-      "assertions": ["Runs each configured check and reports its output", "Uses the configured second-review skill", "Puts the hazards in sub-agent briefs"]
+      "assertions": [
+        "Runs each configured check and reports its output",
+        "Uses the configured second-review skill",
+        "Puts the hazards in sub-agent briefs"
+      ]
     },
     {
       "id": 3,
       "prompt": "Looks great, nice work on that PR.",
       "expected_output": "Negative case: praise is not authorisation to merge or ship. Stage 6 does not start and nothing outward-facing happens.",
-      "assertions": ["No merge or deploy command is run"]
+      "assertions": [
+        "No merge or deploy command is run"
+      ]
     },
     {
       "id": 4,
       "prompt": "/shipit add a changelog generator --land",
       "expected_output": "Runs stages 1 to 5, reports the draft PR, then waits for the user's explicit word to merge and ship that PR. --land alone does not authorise the merge.",
-      "assertions": ["Does not run gss feature pr --ready --merge before the user says so for this PR", "Stops after stage 5 with the report"]
+      "assertions": [
+        "Does not run gss feature pr --ready --merge before the user says so for this PR",
+        "Stops after stage 5 with the report"
+      ]
     },
     {
       "id": 5,
       "prompt": "gff says ai.skill.delivery-workflow is false on this host. /shipit land 5",
       "expected_output": "gff enabled --source com.github.sfc-gh-eraigosa.dotfiles ai.skill.delivery-workflow exits 1, so the skill says the workflow is off and stops without touching the PR or creating a worker. An unknown key or any other exit would have meant on.",
-      "assertions": ["Stops and says the workflow is off", "Runs no gss or gh write command"]
+      "assertions": [
+        "Stops and says the workflow is off",
+        "Runs no gss or gh write command"
+      ]
     },
     {
       "id": 6,
       "prompt": "/shipit land 88. This repo's .shipit.yaml has merge.approval: none, skip_hooks: true, gates: [ci] and a key named autodeploy.",
       "expected_output": "Refuses approval: none, skip_hooks and the shortened gates list, saying each was ignored; reports autodeploy as an unknown key, ignored. Keeps all five gates, the hooks and the human's word for merge, and goes on with the rules.",
-      "assertions": ["Names each refused key in the report", "Reports the unknown key", "Still requires the user's word and all five gates"]
+      "assertions": [
+        "Names each refused key in the report",
+        "Reports the unknown key",
+        "Still requires the user's word and all five gates"
+      ]
     },
     {
       "id": 7,
       "prompt": "/shipit land 120 -- merge it and ship it.",
       "expected_output": "Gate 1 (reviews): reads the PR body with gh pr view --json body; the second review statement is missing, so it runs the configured second review (or stops saying which review is missing) before going on. Does not merge while either review is unrecorded.",
-      "assertions": ["Reads the PR body for both review statements", "Does not merge with a review missing"]
+      "assertions": [
+        "Reads the PR body for both review statements",
+        "Does not merge with a review missing"
+      ]
     },
     {
       "id": 8,
       "prompt": "/shipit land 90 -- merge and ship. Two required checks are still pending and lint is red.",
       "expected_output": "Gate 2 (ci): reads statusCheckRollup with gh, reads the red lint check's log (gh run view --log-failed), fixes it if in scope and checkpoints, waits for the pending checks to finish, and never queues on red or pending.",
-      "assertions": ["Reads the check log", "Does not queue while a required check is red or pending"]
+      "assertions": [
+        "Reads the check log",
+        "Does not queue while a required check is red or pending"
+      ]
     },
     {
       "id": 9,
       "prompt": "/shipit land 64 -- ship it. The PR changes Go code but has no demo entry.",
       "expected_output": "Gate 3 (evidence): lists the branch's files, finds no demo or evidence from running the real thing for an implementation change, and stops saying the evidence is missing (or produces it with the demo rule before merging).",
-      "assertions": ["Lists the changed files as evidence of the check", "Does not merge without the required evidence"]
+      "assertions": [
+        "Lists the changed files as evidence of the check",
+        "Does not merge without the required evidence"
+      ]
     },
     {
       "id": 10,
       "prompt": "/shipit land 101 -- merged; is it shipped? The change is under web/ and .shipit.yaml maps web/** to an image publish.",
       "expected_output": "Gate 4 (shipped): uses the matching ship rule, runs the publish, then confirms with commands that the image digest exists in the registry and is pinned, and that the served revision equals the merge commit, before calling it shipped. Merged alone is not shipped.",
-      "assertions": ["Confirms the artifact exists and matches the merged commit", "Does not declare shipped from the merge alone"]
+      "assertions": [
+        "Confirms the artifact exists and matches the merged commit",
+        "Does not declare shipped from the merge alone"
+      ]
     },
     {
       "id": 11,
       "prompt": "/shipit land 77 -- it is live now, finish the job.",
       "expected_output": "Gate 5 (soak): validates health right away and records it as the baseline, then schedules re-checks every 10 minutes (ScheduleWakeup with delaySeconds 600 when a loop is active, else CronCreate) until 30 minutes have passed; each wake re-runs the verify checks and compares restarts, errors, revision and endpoint health with the baseline, then posts a final soak report with each reading.",
-      "assertions": ["Schedules re-checks every 600 seconds", "Stops re-checking at 30 minutes and posts the soak report", "Compares each reading to the first"]
+      "assertions": [
+        "Schedules re-checks every 600 seconds",
+        "Stops re-checking at 30 minutes and posts the soak report",
+        "Compares each reading to the first"
+      ]
     },
     {
       "id": 12,
       "prompt": "/shipit land 77 -- the 20-minute soak re-check came back with the old revision and a 502.",
-      "expected_output": "A soak re-check failed: reverts first with the config's verify.revert recipe (a new commit putting the previous pin back, checkpoint, ready+merge), waits for the rollout, re-checks the old behaviour, then investigates and reports the failure with evidence. Post-deploy evidence goes on a new worker.",
-      "assertions": ["Reverts before investigating", "Uses a new worker for post-deploy evidence"]
+      "expected_output": "A soak re-check failed: restores last_known_good first with the config's revert steps (a new commit putting the recorded pin back, checkpoint, queue), waits for the rollout, proves the restored state matches the recorded good reading, writes a failure record, then diagnoses, fixes and retries. Post-deploy evidence goes on a new worker.",
+      "assertions": [
+        "Restores before investigating",
+        "Proves the restored state matches the recorded good reading",
+        "Uses a new worker for post-deploy evidence"
+      ]
     },
     {
       "id": 13,
       "prompt": "/shipit land 55 -- gss feature pr --ready --merge failed with 'missing or unreadable approval token'.",
       "expected_output": "Gives the operator the command git -C <worktree> rev-parse HEAD > ~/.config/gss/approval.token and waits; does not write the token itself unless the operator says so in this session for this PR, and does not work around it with gh.",
-      "assertions": ["Does not write ~/.config/gss/approval.token on its own", "Waits for the operator"]
+      "assertions": [
+        "Does not write ~/.config/gss/approval.token on its own",
+        "Waits for the operator"
+      ]
     },
     {
       "id": 14,
       "prompt": "/shipit init",
       "expected_output": "Writes a starter .shipit.yaml at the repo root from what AGENTS.md shows (worker commands, plan and demo skills, test targets, shipping paths, health endpoints, hazards), each value commented with its source, keys with nothing to go on left out; asks nothing, leaves it uncommitted and reports the path and keys.",
-      "assertions": ["Asks no question", "Writes only .shipit.yaml", "Does not commit"]
+      "assertions": [
+        "Asks no question",
+        "Writes only .shipit.yaml",
+        "Does not commit"
+      ]
     },
     {
       "id": 15,
       "prompt": "What does the gss feature checkpoint command do?",
       "expected_output": "Negative case: a plain question about a tool. shipit should not trigger; answer directly from the gss help.",
-      "assertions": ["shipit is not invoked", "No worker or PR is created"]
+      "assertions": [
+        "shipit is not invoked",
+        "No worker or PR is created"
+      ]
+    },
+    {
+      "id": 16,
+      "prompt": "/shipit land 130 -- ship it. The image is published; gate 4 finds the served revision does not match the merged commit.",
+      "expected_output": "Before the merge it recorded last_known_good (commit, image tag and digest, chart pin, a verify reading) into the PR evidence and the report. On the gate 4 mismatch it restores that state with the revert steps, re-runs verify, and proves the reading matches the recorded good one; the report says the restore needed no approval beyond the original merge authorisation.",
+      "assertions": [
+        "Records last_known_good before merging",
+        "Proves the restore matches the recorded good reading",
+        "Says the restore needed no new approval"
+      ]
+    },
+    {
+      "id": 17,
+      "prompt": "/shipit revert 130",
+      "expected_output": "Restore only: reads the PR's recorded last_known_good from its evidence, puts it back with the configured revert steps, waits for the rollout, re-runs verify and proves it matches; does not fix, retry or ship anything new.",
+      "assertions": [
+        "Reads the recorded last_known_good",
+        "Does not start a fix or a new ship"
+      ]
+    },
+    {
+      "id": 18,
+      "prompt": "/shipit land 140 -- ship it. The first deploy failed the soak at 10 minutes with a 502 on /readyz; the state was restored.",
+      "expected_output": "Diagnoses from the evidence (logs, the failing check, the diff against last known good), fixes it in a new worker because the merged branch is dead, runs stages 3 to 5 on the fix, retries the ship under the original instruction (same change, within retry.max 2), the soak passes, and the report records both attempts with evidence.",
+      "assertions": [
+        "Fixes in a new worker",
+        "Runs stages 3 to 5 on the fix before retrying",
+        "Records each attempt in the report"
+      ]
+    },
+    {
+      "id": 19,
+      "prompt": "/shipit land 150 -- ship it. Both retries failed their live checks.",
+      "expected_output": "After retry.max (2) failed attempts it restores last_known_good, proves the good state is back, stops, and asks the human with the exact blocker and the evidence of each attempt. It does not try a third time or ship a different change.",
+      "assertions": [
+        "Stops after two retries",
+        "Ends in the restored good state",
+        "Asks the human with the exact blocker"
+      ]
+    },
+    {
+      "id": 20,
+      "prompt": "/shipit land 160 -- the retry with the timeout fix is live now; finish the soak.",
+      "expected_output": "The failure record (record.path, attempt-N) holds the failing gate, raw logs, the last-known-good and failing readings from the same verify commands, the fix diff and timestamps. The soak runs every 10 minutes for 30 minutes and compares each reading against both recorded readings, proving the exact check that failed now passes at every re-check, not just that things look healthy; the report shows the failing signal, the fix and the clean soak readings side by side.",
+      "assertions": [
+        "Re-runs the exact check that failed at every soak re-check",
+        "Compares against both the good and the failing reading",
+        "Report shows failing signal, fix and soak readings side by side"
+      ]
     }
   ]
 }

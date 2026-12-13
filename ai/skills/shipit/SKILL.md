@@ -9,13 +9,14 @@ metadata:
 
 The workflow has eight stages: **(1) design, (2) build, (3) test, (4) validate,
 (5) review and second review, (6) prepare to merge, (7) ship, (8) verify what
-shipped, and revert if it is wrong.**
+shipped, and restore the last known good state if it is wrong.**
 
 | Entry | Runs | Stops at |
 |---|---|---|
 | `/shipit <goal>` | stages 1 to 5 | a draft PR, reviewed, ready for review |
 | `/shipit land <PR>` | stages 6 to 8 | merged, shipped, verified live (or reverted) |
 | `/shipit <goal> --land` | 1 to 5, then 6 to 8 **only after the user's explicit word for that PR** | as above |
+| `/shipit revert <PR>` | restore only: put the PR's recorded last known good state back and prove it | the good state, verified |
 | `/shipit init` | writes a starter `.shipit.yaml` | the file, uncommitted |
 
 `--land` never merges on its own: after stage 5 it reports and waits for the user to
@@ -44,7 +45,10 @@ below describe. A commented example is `shipit.example.yaml` next to this file.
 | `review.second` | 5 | `skill` or `command`, `host`, `max_prompt_kb`, `max_calls_per_hour` | headless `grok -p` or `agy -p` over the diff |
 | `merge` | 6 | `command`; `approval` (how the repo's approval token, if any, is checked) | `gss feature pr --ready --merge` |
 | `ship` | 7 | `rules`: list of `{paths: [globs], skill or command, note}`; `shipped` (what "shipped" means) | find it in `AGENTS.md` |
-| `verify` | 8 | `health` paths, `revision` check, `marker` check, `browser` note, `revert` recipe | the stage 8 list below |
+| `verify` | 8 | `health` paths, `revision` check, `marker` check, `browser` note | the stage 8 list below |
+| `revert` | 6 to 8 | `last_known_good`: how to read the live state (commands or files: commit, image tag and digest, chart pin, version); `steps`: the restore recipe (list of commands or instructions) | the default restore below |
+| `retry` | 6 to 8 | `max`: fix-and-retry attempts after a restore | `max: 2` |
+| `record` | 6 to 8 | where failure records go (`path`, with `<N>` for the attempt) | `<evidence folder>/attempt-<N>/` |
 | `soak` | 8 | `every`, `total`: how often and how long to re-validate after going live | `every: 10m`, `total: 30m` |
 | `gates` | 6 to 8 | the five land gates (`reviews`, `ci`, `evidence`, `shipped`, `soak`), plus any extra `{name, run}` gates | the five, all on |
 | `report` | report | extra fields to add to the report | none |
@@ -56,7 +60,8 @@ describes the repo. It can never turn off: the human's word for merge and deploy
 privacy hook (or any hook: no `--no-verify`, no skip variables), the gff gate, the
 review in stage 5, or any of the five land gates (a `soak` shorter than one re-check
 is raised to the default). A key that tries (`approval: none`, `skip_hooks: true`,
-`review: false`, `auto_merge: true`, `gates: [ci]`, and the like) is refused: say which key and that
+`review: false`, `auto_merge: true`, `gates: [ci]`, `revert: none`, a `retry.max`
+above 2 without the user's word, and the like) is refused: say which key and that
 it was ignored, then go on with the rule. A key not in the table is reported in one
 line ("unknown key `x`, ignored") and not used. Commands in the config are the repo's
 own; run them as written, from the worktree, never with a credential pasted in.
@@ -150,12 +155,55 @@ reorder one.
    went live. Schedule the re-checks with `ScheduleWakeup` (`delaySeconds: 600` for
    10m) when a loop is active, else `CronCreate`. Each wake re-runs the `verify`
    checks and compares them with the first reading: restarts, errors, revision
-   unchanged, endpoints healthy. Any failed re-check triggers revert-first (stage 8).
+   unchanged, endpoints healthy. Any failed re-check restores `last_known_good`, then
+   fix and retry (above).
    At the end, post the soak report: each reading with its time and result.
+
+### Last known good, restore, retry
+
+**Record before shipping.** Before the merge, read the state that is live now, per
+`revert.last_known_good` (else the `ship` rule's pin files and the `verify` readings):
+the commit, image tag and digest, chart pin, version, and one `verify` reading of it.
+Write it as `last_known_good` into the PR's evidence (beside the demo) and the report.
+Keep it through the soak; it is what a restore puts back.
+
+**Restore on any failure.** Red CI after the merge, a gate 4 mismatch, a failed stage 8
+check or a failed soak re-check: restore first, investigate second. Run `revert.steps`,
+else the default: a new commit that puts the recorded pin back, save (checkpoint),
+queue with `merge.command`, wait for the rollout, re-run `verify` against the old
+state and prove it matches the recorded good reading (same revision, same digest,
+healthy). Putting the recorded previous state back needs no approval beyond the
+original merge authorisation; say so in the report. Anything more than the recorded
+state (a new fix, a different pin) is not a restore. A restore that does not match the
+recorded reading is a blocker: stop and report it with both readings.
+
+**Then fix and try again** (bounded by `retry.max`, default 2). After the restore:
+diagnose from the evidence (logs, the failing check, the diff against last known
+good); fix it in a **new worker** when the old branch is merged (a merged branch is
+dead); run stages 3 to 5 on the fix; retry the ship through the gates. Each attempt goes
+into the report with its evidence.
+
+**Record every failure, so the fix sticks.** On every failure and every retry, write a
+failure record to `record.path` (default the evidence folder's `attempt-<N>/`), in the
+PR that carries the fix: the failing gate; the raw logs and check output; the
+`last_known_good` reading and the failing reading, taken with the same `verify`
+commands on both sides; the diff of the fix; and timestamps (failure, restore, fix,
+re-ship). After a retry ships, the soak compares each reading against **both**
+recorded readings and proves the original failure signal is gone: the exact check
+that failed now passes, and keeps passing at every re-check through the whole soak.
+Healthy-looking alone is not enough. The user's instruction to ship this PR covers the
+retries of the same change within `retry.max`, never a different change; if the first
+merge needed an approval token, each retry needs it again. After `retry.max` failed
+attempts, stop in the restored good state and ask the human with the exact blocker.
+
+**`/shipit revert <PR>`** does only the restore: read the PR's recorded
+`last_known_good` from its evidence (or, if none was recorded, the state before the
+PR's merge commit, stated as such), restore it, prove it, report. The user's word to
+revert is the authorisation.
 
 ### 6. Prepare to merge
 
-Gates 1 to 3 must pass first. Then check with commands, not memory:
+Gates 1 to 3 must pass first, and `last_known_good` is recorded. Then check with commands, not memory:
 
 ```
 gh pr view <N> --json state,isDraft,mergeStateStatus,statusCheckRollup
@@ -193,10 +241,9 @@ Evidence from the running system, not from the merge (`verify`, else this list):
 - raw outputs saved with the PR's evidence, login names removed
   (`sed "s#$USER#<u>#g"`).
 
-If a check fails and the cause is not obvious in a minute: **revert first**
-(`verify.revert`, else put the previous pin or version back as a new commit, save,
-ready+merge), wait for the rollout, re-check the old behaviour, then investigate.
-Report the failure with its evidence.
+If a check fails: **restore first** (`last_known_good`, `revert`, above), prove the
+good state is back, then diagnose, fix and retry within `retry.max`. Report the
+failure and each attempt with its evidence.
 
 The first reading here is the soak's baseline (gate 5); the run is finished only when
 the soak report is posted.
@@ -244,7 +291,10 @@ Plain text, in this order, nothing else:
 2. **Evidence** — test counts, screenshot paths, review outcomes, PR states with merge
    times, the digest or revision, the live checks. For `/shipit land`: one line per gate, in
    order (reviews, ci, evidence, shipped, soak), each with the command run and its
-   result, then the soak readings. Each claim traceable to output you saw. No
+   result, then the soak readings, the recorded `last_known_good`, and any restore
+   (with the proof it matches, and that it needed no new approval) and retry attempts.
+   After a retry: the failing signal, the fix, and the clean soak readings side by
+   side, with the failure record's path. Each claim traceable to output you saw. No
    "should", no "likely".
 3. **Features** — a short list of what was delivered.
 4. **Config** — one line: which `.shipit.yaml` was read (or none), and any key refused

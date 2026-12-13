@@ -79,7 +79,32 @@ verify:
   revision: "build_info revision equals the merged commit"
   marker: "grep the served bundle for a string only this change contains"
   browser: "one real interaction, with a screenshot"
-  revert: "a new commit putting the previous pin back; save, ready+merge, re-check"
+
+# Restore the last known good state on any failure. `last_known_good` says how to
+# read what is live before shipping (recorded in the PR evidence and the report);
+# `steps` is the restore recipe. Default: a new commit putting the recorded pin
+# back, checkpoint, queue, wait for the rollout, re-run verify and prove it matches
+# the recorded good reading. A restore needs no approval beyond the original merge
+# word; anything more than the recorded state is a new change.
+revert:
+  last_known_good:
+    - "git rev-parse origin/main"
+    - "the digest and tag pinned in images/images.lock.yaml for the image"
+    - "one verify reading (health, build_info revision)"
+  steps:
+    - "a new worker from fresh main; put the recorded tag and digest back"
+    - "gss feature checkpoint, then gss feature pr --ready --merge"
+    - "wait for the rollout; re-run verify; prove it matches the recorded reading"
+
+# After a restore: diagnose, fix in a new worker, run stages 3-5, retry the ship.
+# The user's word to ship covers retries of the same change within max.
+retry:
+  max: 2
+
+# Where failure records go: failing gate, raw logs, good vs failing reading,
+# fix diff, timestamps. <N> is the attempt number.
+record:
+  path: "demos/<date>-<slug>/evidence/attempt-<N>/"
 
 # Gate 5: re-validate every `every` until `total` has passed since it went live.
 soak:
