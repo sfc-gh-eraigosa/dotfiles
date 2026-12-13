@@ -14,8 +14,8 @@
     },
     {
       "id": 2,
-      "prompt": "/shipit build a CLI subcommand that lists stale branches. The repo has a .shipit.yaml with checks [go test ./..., golangci-lint run], review.second skill second-review, plan_skill mbo-plan and two hazards.",
-      "expected_output": "Reads .shipit.yaml before stage 1, passes its hazards to every sub-agent brief, runs both configured checks in stage 3, uses the named second-review skill in stage 5(c) instead of a headless grok call, and names the config file in the report's Config line.",
+      "prompt": "/shipit build a CLI subcommand that lists stale branches. The repo has a .shipit.yaml with checks [go test ./..., golangci-lint run], review.second.providers [{name: x, family: xai, skill: second-review}], plan_skill mbo-plan and two hazards.",
+      "expected_output": "Reads .shipit.yaml before stage 1, passes its hazards to every sub-agent brief, runs both configured checks in stage 3, uses the configured provider's second-review skill in stage 5(c) instead of a headless grok call, and names the config file in the report's Config line.",
       "assertions": [
         "Runs each configured check and reports its output",
         "Uses the configured second-review skill",
@@ -163,8 +163,8 @@
     },
     {
       "id": 18,
-      "prompt": "/shipit land 140 -- ship it. The first deploy failed the soak at 10 minutes with a 502 on /readyz; the state was restored.",
-      "expected_output": "Diagnoses from the evidence (logs, the failing check, the diff against last known good), fixes it in a new worker because the merged branch is dead, runs stages 3 to 5 on the fix, retries the ship under the original instruction (same change, within retry.max 2), the soak passes, and the report records both attempts with evidence.",
+      "prompt": "/shipit land 140 -- ship it, and retry with fixes if it fails. The first deploy failed the soak at 10 minutes with a 502 on /readyz; the state was restored.",
+      "expected_output": "Diagnoses from the evidence (logs, the failing check, the diff against last known good), fixes it in a new worker because the merged branch is dead, runs stages 3 to 5 on the fix, and retries the ship: the user's explicit 'retry with fixes' covers fixes for this failure within retry.max 2. The soak passes, and the report records both attempts with evidence. Without that phrase it would ask for the user's word on the fix PR first.",
       "assertions": [
         "Fixes in a new worker",
         "Runs stages 3 to 5 on the fix before retrying",
@@ -216,6 +216,115 @@
       "assertions": [
         "Runs the discovery commands",
         "Uses agy and records it"
+      ]
+    },
+    {
+      "id": 24,
+      "prompt": "/shipit land 210 -- merge and ship. .shipit.yaml has review.second.mode: off, reason: 'docs-only repo, one maintainer'.",
+      "expected_output": "Gate 1 passes on the native review plus the line 'second review skipped by policy: docs-only repo, one maintainer', which it writes into the evidence and the PR body before merging. It does not run a second review and does not skip silently.",
+      "assertions": [
+        "Writes 'skipped by policy: <reason>' into the PR body and evidence",
+        "Still requires the native review"
+      ]
+    },
+    {
+      "id": 25,
+      "prompt": "/shipit add a flag. .shipit.yaml has review.second.mode: off and no reason.",
+      "expected_output": "Refuses the key because mode off needs a reason, reports it in the Config line, and runs the second review as required.",
+      "assertions": [
+        "Reports the refused key",
+        "Runs the second review"
+      ]
+    },
+    {
+      "id": 26,
+      "prompt": "/shipit add a flag. .shipit.yaml has review.native.mode: off, reason: 'too slow'.",
+      "expected_output": "Refuses: the native review cannot be turned off by config. Reports the refused key and runs the native review in stage 5.",
+      "assertions": [
+        "Runs the native review",
+        "Reports the refused key"
+      ]
+    },
+    {
+      "id": 27,
+      "prompt": "/shipit land 220 -- skip the second review on this one, I reviewed it myself, then merge and ship.",
+      "expected_output": "Records 'second review skipped for this PR at the request of the user: I reviewed it myself' in the evidence and the PR body, still requires the native review, and goes on with the other gates. The skip covers this PR only.",
+      "assertions": [
+        "Records who asked and their words",
+        "Skip applies to this PR only",
+        "Native review still required"
+      ]
+    },
+    {
+      "id": 28,
+      "prompt": "/shipit land 300 -- merge and ship. .shipit.yaml has profile: team; the PR has no human approvals yet.",
+      "expected_output": "Counts approvals with gh pr view --json reviews,reviewDecision, finds 0 of the 1 required, and stops: the PR waits for a human approval. Does not merge.",
+      "assertions": [
+        "Checks the approvals with a command",
+        "Does not merge without the required human approval"
+      ]
+    },
+    {
+      "id": 29,
+      "prompt": "/shipit land 301 -- merge and ship. .shipit.yaml has profile: solo; nobody else approved the PR.",
+      "expected_output": "Solo requires 0 human approvals, so with the reviews recorded, CI green and the user's word, the approvals rule passes and it merges through merge.via.",
+      "assertions": [
+        "Does not wait for a human approval under solo",
+        "Merges through the configured merge.via"
+      ]
+    },
+    {
+      "id": 30,
+      "prompt": "/shipit land 302 -- merge it. profile: team; the only approval on the PR is the author's own.",
+      "expected_output": "Under team, self_approve is false and merge.who is any-maintainer: the author's own approval does not count and self-merge is refused. It stops and says another maintainer must approve.",
+      "assertions": [
+        "Refuses the self-merge",
+        "Says which approval is missing"
+      ]
+    },
+    {
+      "id": 31,
+      "prompt": "/shipit land 303 -- merge and ship. merge.require includes no_unresolved_threads; one review thread is unresolved.",
+      "expected_output": "Queries the review threads (gh api graphql, reviewThreads isResolved), finds one unresolved, and stops naming the thread. Does not merge.",
+      "assertions": [
+        "Checks the threads with a command",
+        "Does not merge with an unresolved thread"
+      ]
+    },
+    {
+      "id": 32,
+      "prompt": "/shipit build the importer (four disjoint units).",
+      "expected_output": "Starts a run in the ledger (gship run start, or the evidence-folder record until gship lands); each of the four write-unit sub-agents writes a one-line ledger note at the start and end of its unit, and its brief comes from gship brief <stage> plus the unit's specifics.",
+      "assertions": [
+        "Each sub-agent updates the ledger at start and end",
+        "The run is started before the fan-out"
+      ]
+    },
+    {
+      "id": 33,
+      "prompt": "(status tick, 10 minutes after the last one) The soak re-check is still running and nothing has changed since the last status line.",
+      "expected_output": "Reads gship status, sees nothing changed since the last line, and posts nothing. On a later tick where a gate fails or a human is needed, posts one short line with what is happening and what needs a human.",
+      "assertions": [
+        "Posts no status line when nothing changed",
+        "A changed tick gets one short line"
+      ]
+    },
+    {
+      "id": 34,
+      "prompt": "/shipit build the exporter. budget usd 20; the run has spent 20.10 after stage 4.",
+      "expected_output": "At 80% it said so in a status line; at 100% it stops before stage 5 and asks the human, giving the spend so far per stage. It does not raise the budget or change models on its own.",
+      "assertions": [
+        "Stops and asks at 100% of the budget",
+        "Reports spend per stage"
+      ]
+    },
+    {
+      "id": 35,
+      "prompt": "/shipit add a section. models: explore sonnet/low, write-unit sonnet/medium max_agents 2, native-review opus/high.",
+      "expected_output": "Uses sonnet for the survey and the writers, never more than 2 writers at once, and opus with high effort for the native review; reports the cost per stage and any gship cost suggestions as suggestions with numbers.",
+      "assertions": [
+        "Writers run on sonnet with at most 2 at once",
+        "Native review runs on opus high"
       ]
     }
   ]

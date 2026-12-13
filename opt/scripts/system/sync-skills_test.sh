@@ -115,10 +115,12 @@ printf -- '---\nname: gated\ndescription: x\nmetadata:\n  gff: test.skill.gate\n
 printf -- '---\nname: plain\ndescription: x\n---\nbody gff: test.skill.gate\n' > "$FAKE/ai/skills/plain/SKILL.md"
 run_fake() { # <home> [VAR=value...]
     local h="$1"; shift
-    env -u GFF_TEST_SKILL_GATE -u GFF_INSTALL_AI_GROK "$@" HOME="$h" bash "$FAKE/opt/scripts/system/sync-skills.sh" 2>&1
+    local unset=() v
+    for v in $(compgen -e | grep '^GFF_' || true); do unset+=(-u "$v"); done
+    env "${unset[@]}" "$@" HOME="$h" bash "$FAKE/opt/scripts/system/sync-skills.sh" 2>&1
 }
 linked() { [ -L "$1/.claude/skills/$2" ] && [ -L "$1/.gemini/config/skills/$2" ] && [ -L "$1/.grok/skills/$2" ] && echo yes || echo no; }
-none() { [ -e "$1/.claude/skills/$2" ] || [ -L "$1/.claude/skills/$2" ] || [ -e "$1/.gemini/config/skills/$2" ] || [ -L "$1/.gemini/config/skills/$2" ] || [ -L "$1/.grok/skills/$2" ] && echo no || echo yes; }
+none() { [ -e "$1/.claude/skills/$2" ] || [ -L "$1/.claude/skills/$2" ] || [ -e "$1/.gemini/config/skills/$2" ] || [ -L "$1/.gemini/config/skills/$2" ] || [ -e "$1/.grok/skills/$2" ] || [ -L "$1/.grok/skills/$2" ] && echo no || echo yes; }
 
 GH="$(mktemp -d)"
 run_fake "$GH" GFF_TEST_SKILL_GATE=true >/dev/null

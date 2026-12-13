@@ -106,14 +106,14 @@ skill_gated_off() {
         NR > 1 && /^---[[:space:]]*$/ { exit }
         /^metadata:/ { m = 1; next }
         /^[^[:space:]]/ { m = 0 }
-        m && /^[[:space:]]+gff:/ { sub(/^[[:space:]]+gff:[[:space:]]*/, ""); gsub(/["\047[:space:]]/, ""); print; exit }' "${1%/}/SKILL.md")
+        m && /^[[:space:]]+gff:/ { sub(/^[[:space:]]+gff:[[:space:]]*/, ""); sub(/[[:space:]]+#.*$/, ""); gsub(/["\047[:space:]]/, ""); print; exit }' "${1%/}/SKILL.md")
     [ -n "$key" ] && type gff_on >/dev/null 2>&1 && ! gff_on "$key"
 }
 
 # Link a skill (by basename) into every destination in SKILLS_DESTS, or, when
 # its gff flag is exactly false, skip it and remove the link made earlier: a
 # symlink to this source, or to <name> under an ai/skills, src or sdk tree of
-# another checkout. A real directory or a link elsewhere is kept, with a warning.
+# another checkout. A real directory is left alone; a link elsewhere is kept, with a warning.
 link_skill_all() {
     local src="$1"
     local name="$2"
