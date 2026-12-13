@@ -283,6 +283,9 @@ sets:
       - path: ai.grok.statusline
         description: "Points Grok Build's [ui.status_line] at the gsl shim (~/.grok/statusline.sh). false removes only the keys it wrote and leaves grok's builtin status line. Sub-flag: only takes effect while install.ai.grok is on (default on within it)."
         boolDefault: true
+      - path: ai.skill.delivery-workflow
+        description: "The shipit agent skill (ai/skills/shipit, /shipit; it replaced deliver and land). On by default. An exact `false` makes sync-skills skip that skill (and remove the links it made earlier) in ~/.claude/skills, ~/.gemini/config/skills and ~/.grok/skills, and makes the gate step inside it stop with 'workflow off'; the gate is `gff enabled --source com.github.sfc-gh-eraigosa.dotfiles ai.skill.delivery-workflow` (exit 1 = off), which works from any repo. Skills in other repos can check the flag the same way. Unset or any other value leaves the workflow on (fail-open)."
+        boolDefault: true
       - path: ai.connectors.claude-ai
         description: "The claude.ai connectors (Gmail, Drive, Calendar, Slack, …) in Claude Code on this host. false makes sync-plugins set disableClaudeAiConnectors: true in ~/.claude/settings.json; true removes it again if sync-plugins set it."
         boolDefault: true

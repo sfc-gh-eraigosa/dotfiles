@@ -54,5 +54,15 @@ realistic trigger/behavior cases used to prove the skill activates and behaves c
 > Validate before you commit a skill change: `make skill-evals`. A skill with no corpus is
 > reported as SKIP — acceptable, but adding one is how the skill earns a regression signal.
 
+## Feature-flagging a skill
+
+A skill can be gated by a gff flag: add `gff: <flag>` under `metadata:` in its `SKILL.md` frontmatter
+(`metadata:` with an indented `gff: ai.skill.delivery-workflow` in `shipit`; a top-level `gff:` breaks the Agent Skills spec that skill-creator validates) and declare the flag in
+`.github/gff/features.yaml`. `sync-skills` then skips the skill, and removes the link it
+made earlier, in `~/.claude/skills`, `~/.gemini/config/skills` and `~/.grok/skills` when the
+flag is **exactly `false`**. `sync-skills` reads the flag from the `GFF_*` environment `install.sh` exports, or from `gff export` when run by hand. It fails open: no `gff` key, a file without frontmatter, a missing gff or flag, or any
+other value links the skill as before. One log line is printed per skipped or removed skill.
+A symlink into another checkout's `ai/skills`, `src` or `sdk` tree is removed too; other links are kept with a warning. `gff set <flag> false` then `sync-skills` (or `./install.sh`) takes the skill away on a host.
+
 Per-directory docs rule: this dir has `AGENTS.md` + `CLAUDE.md → AGENTS.md`, linked from the
 root `AGENTS.md` Repository Structure section.

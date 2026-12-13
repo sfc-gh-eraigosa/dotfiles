@@ -23,6 +23,14 @@ SKILLS_DESTS=("${HOME}/.gemini/config/skills" "${HOME}/.claude/skills")
 # shellcheck source=../../lib/gff.sh
 [ -f "$BASE_DIR/opt/lib/gff.sh" ] && . "$BASE_DIR/opt/lib/gff.sh"
 # Fail-open: missing gff, or any value but exact false, links ~/.grok/skills.
+# Run from install.sh the GFF_* flags are already exported; run by hand (the
+# sync-skills alias, make claude-install), read them from gff like sync-plugins
+# does. SYNC_SKILLS_GFF_EXPORT=0 skips this (tests set GFF_* themselves).
+if [ "${SYNC_SKILLS_GFF_EXPORT:-1}" != "0" ] && ! env | grep -q '^GFF_' && command -v gff >/dev/null 2>&1; then
+    set -a
+    eval "$( (cd "$BASE_DIR" && gff export --shell) 2>/dev/null)"
+    set +a
+fi
 if ! type gff_on >/dev/null 2>&1 || gff_on install.ai.grok; then
     SKILLS_DESTS+=("${HOME}/.grok/skills")
 fi
@@ -87,11 +95,43 @@ link_skill() {
     ln -s "$src" "$dest"
 }
 
-# Link a skill (by basename) into every destination in SKILLS_DESTS.
+# A skill whose SKILL.md frontmatter has `metadata:` with an indented
+# `gff: <flag>` is gated by that flag. Fail-open like install.ai.grok: gated off
+# ONLY when the flag is exactly false; a missing gff, a missing flag, a file
+# without frontmatter or any other value leaves the skill linked.
+skill_gated_off() {
+    local key
+    [ -f "${1%/}/SKILL.md" ] || return 1
+    key=$(awk 'NR == 1 && !/^---[[:space:]]*$/ { exit }
+        NR > 1 && /^---[[:space:]]*$/ { exit }
+        /^metadata:/ { m = 1; next }
+        /^[^[:space:]]/ { m = 0 }
+        m && /^[[:space:]]+gff:/ { sub(/^[[:space:]]+gff:[[:space:]]*/, ""); sub(/[[:space:]]+#.*$/, ""); gsub(/["\047[:space:]]/, ""); print; exit }' "${1%/}/SKILL.md")
+    [ -n "$key" ] && type gff_on >/dev/null 2>&1 && ! gff_on "$key"
+}
+
+# Link a skill (by basename) into every destination in SKILLS_DESTS, or, when
+# its gff flag is exactly false, skip it and remove the link made earlier: a
+# symlink to this source, or to <name> under an ai/skills, src or sdk tree of
+# another checkout. A real directory is left alone; a link elsewhere is kept, with a warning.
 link_skill_all() {
     local src="$1"
     local name="$2"
-    local dest_root
+    local dest_root target
+    if skill_gated_off "$src"; then
+        for dest_root in "${SKILLS_DESTS[@]}"; do
+            [ -L "$dest_root/$name" ] || continue
+            target=$(readlink "$dest_root/$name")
+            case "$target" in
+                "${src%/}"|*/ai/skills/"$name"|*/src/"$name"|*/sdk/"$name")
+                    rm "$dest_root/$name"
+                    echo "    Removed $name from $dest_root (gff flag is false)" ;;
+                *) echo "    Warning: $dest_root/$name -> $target is still linked (not a link to this skill)" ;;
+            esac
+        done
+        echo "    Skipping $name (gff flag in its SKILL.md is false)"
+        return
+    fi
     for dest_root in "${SKILLS_DESTS[@]}"; do
         link_skill "$src" "$dest_root/$name"
     done
