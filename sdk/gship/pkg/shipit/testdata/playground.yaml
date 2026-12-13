@@ -1,0 +1,200 @@
+# .shipit.yaml — how /shipit (dotfiles ai/skills/shipit) works in this repo.
+# Schema: the shipit SKILL.md "Configuration" table; a commented example is
+# dotfiles ai/skills/shipit/shipit.example.yaml. Sources: CLAUDE.md / AGENTS.md
+# ("Every builder", "Git sync", "Conventions") and the two plug-in skills
+# .claude/skills/conductor-second-review and .claude/skills/images-ship.
+# This file adds detail; it cannot waive the operator's word for merge and
+# deploy, any hook, the gff gate, the reviews or the five land gates.
+
+# Git sync: every change goes through a gss feature worker. The main checkout
+# is production (the conductor loop runs from it). Each gss command is its own
+# command, run from inside the worktree.
+workers:
+  never_main: true
+  start: gss feature start <name> --description "<description>"
+  add: gss feature worker add --feature <name> --purpose <purpose> --description "<description>"
+  save: gss feature checkpoint
+  body: gss feature checkpoint --body-from <file>
+  rebase: gss feature rebase
+  restack: gss feature restack <worker> --onto main
+  merged: gss feature merged
+
+# docs/mbo: plan an objective as design/spec/plan artifacts.
+plan_skill: mbo-plan
+
+# demos/AGENTS.md: every implementation PR ships demos/<date>-<slug>/; the
+# demo-guard hook blocks publishing implementation code without one.
+demo:
+  skill: demo
+  path: "demos/<date>-<slug>/README.md"
+  required: true
+  exempt:                                # docs-only and link-only go-links PRs (operator 2026-11-28)
+    - "docs/**"
+    - "**/*.md"
+    - "go-links/links/**"
+    - "go-links/chart/links.json"
+    - "go-links/logins.yaml"
+    - "go-links/fixed-hosts.yaml"
+
+# Commands that must pass. Also run the changed project's own test target, as
+# its AGENTS.md names it (not listed here: it differs per project).
+checks:
+  - name: repolint
+    run: make -C repolint lint            # the required repolint check
+
+validate:
+  run: "run the real thing as the project's AGENTS.md says (dev server in a browser, the CLI, the stack)"
+  evidence: "demos/<date>-<slug>/evidence/ (raw output, screenshots; sed the login name to <u>)"
+
+review:
+  native:
+    command: /code-review high <PR>
+    after: pr-exists                     # only after the PR exists; model: models.native-review (opus, high)
+  second:
+    # required: the operator's workflow choice for every PR here, conductor PRs
+    # and interactive-session builds alike. (CLAUDE.md "Every builder" itself
+    # asks an interactive-session PR for the native /code-review; a conductor PR
+    # gets two reviews from harnesses that did not write it.)
+    mode: required
+    # Through the conductor's pr-review chain on the DGX Spark
+    # (grep -i spark ~/.ssh/config), skill conductor-second-review. Ranked; never
+    # the family that wrote the code (Claude here: always --not claude --not claude-api).
+    providers:
+      - name: grok
+        family: xai
+        skill: conductor-second-review   # --not claude --not claude-api --not agy --not local
+        host: spark
+        max_prompt_kb: 20
+        timeout: 2700s
+        max_calls_per_hour: 8            # attended share of the pr-review.grok bucket (12 an hour)
+      - name: agy
+        family: google                   # gemini-4-neon-high
+        skill: conductor-second-review   # --not claude --not claude-api --not grok --not local
+        host: spark
+        max_prompt_kb: 20
+        timeout: 2700s
+      - name: local
+        family: alibaba                  # the local link, qwen3.8:27b: smaller, focused prompts; say so in the PR body
+        skill: conductor-second-review   # --not claude --not claude-api --not grok --not agy
+        host: spark
+        max_prompt_kb: 12
+        timeout: 2700s
+
+# Solo: one operator; no human approval count, the operator's word in the
+# session is the authorisation (an agent never merges without it).
+profile: solo
+
+rules:
+  review:
+    human:
+      required: 0
+      self_approve: true
+      codeowners: false
+  merge:
+    method: squash                       # Mergify squashes, serialized, in-place update
+
+merge:
+  via: queue
+  label: ready-for-merge
+  command: gss feature pr --ready --merge   # labels ready-for-merge; Mergify lands it
+  who: author                            # and only on the operator's word for that PR
+  require:
+    - checks                             # every required check green (Mergify waits on them)
+    - up_to_date
+    - no_unresolved_threads
+    - no_p0_alert: "gh pr checks <N> --required: the alert-gate check passes (no P0 alert firing)"
+  approval: "gff get --source com.github.sfc-gh-eraigosa.dotfiles gss.approval-token.enabled: false means the verb runs directly; true means the operator writes the token for the reviewed HEAD (or says 'mint the token' for this one PR)"
+
+# First matching rule wins.
+ship:
+  when: after-merge
+  rules:
+    - paths:
+        - "exercises/**"
+        - "exercises/web/**"
+        - "images/defs/exercises-web.yaml"
+      skill: images-ship
+      shipped: "exercises-web published, digest pinned in images.lock.yaml and exercises/web/chart/values.yaml, merged, and the served build_info revision equals the pinned spec"
+    - paths: ["**"]
+      note: "k3s stacks follow main: a merged chart change is reconciled onto the cluster; anything else ships as the project's AGENTS.md says (a converge flag, an imgctl image, a host install)"
+      shipped: "merged and reconciled; the served revision equals the merge commit"
+  shipped: "the artifact named by the matching rule exists and matches the merged commit"
+
+verify:
+  health: ["/livez", "/readyz"]
+  revision: "build_info revision (from /metrics) changed and equals the shipped commit or pinned spec"
+  marker: "grep the served response or bundle for a string only this change contains"
+  browser: "one real interaction through the node IP over http (ssh <node> hostname -I): the sandbox browser does not trust the lab CA; screenshot it"
+
+# Restore the last known good state on any gate failure (images-ship section 5).
+# Recorded before shipping into the PR evidence and the report; the restore
+# needs no new word beyond the original merge authorisation (the approval token,
+# when its flag is on, is still the operator's to write).
+revert:
+  last_known_good:
+    - "git rev-parse origin/main"
+    - "images/images.lock.yaml: the image's tag, digest and spec"
+    - "the chart's values.yaml tag and digest (exercises/web/chart/values.yaml for exercises-web)"
+    - "images/defs/<image>.yaml version"
+    - "one verify reading on the node: /readyz, /livez, build_info from /metrics, the served bundle name"
+  steps:
+    - "a new worker from fresh main (a merged worker's branch is dead)"
+    - "put back the recorded values.yaml tag and digest, the lock entry and the def version, in one commit"
+    - "gss feature checkpoint, then gss feature pr --ready --merge (each its own command, from the worktree)"
+    - "wait for the reconcile (about 7 minutes; k3s stacks follow main)"
+    - "re-run verify and prove build_info revision, bundle name and health match the recorded good reading"
+    - "a change that is not an image pin: git revert of the merge commit on a new worker, the same checkpoint, review and queue, then the project's own verify"
+
+# Fix in a new worker, run stages 3-5, retry the ship: at most 2 attempts after
+# the original ship. A fix PR needs the operator's word unless they said "retry with fixes".
+retry:
+  max: 2
+
+# Failure records: failing gate, raw logs, good vs failing reading, fix diff, timestamps.
+record:
+  path: "demos/<date>-<slug>/evidence/attempt-<N>/"
+
+soak:
+  every: 10m
+  total: 30m
+
+gates:
+  - reviews
+  - ci
+  - evidence
+  - shipped
+  - soak
+
+report:
+  - "the demo entry path"
+
+hazards:
+  - "The privacy hook blocks credential-shaped text (assignment-looking lines for a token or key, real-looking header examples), the login name and home paths, in files and in commands. Reword, write ~, $HOME or <u>; never skip a hook."
+  - "No home paths or login names in committed text; pipe pasted output through sed \"s#$USER#<u>#g\"."
+  - "pkill -f <pattern> kills your own shell when the pattern is in the command; kill by PID."
+  - "A new worker is cut from the local main, which can be stale: git fetch and rebase on origin/main, and check the change is in the tree, before building or publishing."
+  - "Stacked PRs: after a parent squash-merges, git rebase --onto origin/main <last parent commit>, then gss feature restack <worker> --onto main."
+  - "A merged worker's branch is dead (checkpoint fails with a stale force-push): evidence added after the merge needs a new worker."
+  - "A hook refuses a compound command containing gss feature, and a block kills the whole line: run each gss command on its own."
+  - "Never gh pr create, gh pr edit or gh pr merge, and never a raw git push: every PR step goes through gss."
+
+# Model per job. Sonnet for survey, writing, verify and status; opus high for
+# the native review, triage and hard code; the second review runs on its provider.
+models:
+  explore:       {model: sonnet, effort: low, max_agents: 3}
+  write-unit:    {model: sonnet, effort: medium, max_agents: 6}
+  hard-code:     {model: opus, effort: high, max_agents: 2}
+  native-review: {model: opus, effort: high, max_agents: 1}
+  second-review: {model: provider, effort: high, max_agents: 8}   # 8 or fewer calls an hour
+  verify:        {model: sonnet, effort: low, max_agents: 2}
+  triage:        {model: opus, effort: medium, max_agents: 2}
+  status:        {model: sonnet, effort: low, max_agents: 1}
+
+# One /shipit run: warn at 80%, stop and ask at 100%.
+budget:
+  usd: 30
+  warn: 80%
+  stop: 100%
+
+status:
+  every: 10m

@@ -27,6 +27,7 @@ path-prefixed `sdk/<tool>/vX.Y.Z` tags.
 | [`wlink/`](./wlink/AGENTS.md) | `wlink` | WSL link — pins the resolver that knows your fleet; tunnel readiness, drift, ssh-keepalive doctor. |
 | [`gcfg/`](./gcfg/AGENTS.md) | `gcfg` | GitHub settings as code — `.github/gcfg.yaml` exported, verified in CI, applied on purpose. |
 | [`ghapp/`](./ghapp/AGENTS.md) | `ghapp` | GitHub App credential toolkit — manifest-flow create, short-lived installation tokens. |
+| [`gship/`](./gship/AGENTS.md) | `gship` | The /shipit engine — config check, reviews run and recorded, land gates with evidence, merge rules (solo/team), soak, failure records, run ledger. |
 | [`libs/`](./libs/AGENTS.md) | *(library)* | Shared Go packages — `log`, `tui` (keys, nav, prompts, overlays, and `theme`, the one color scheme). Not a CLI. |
 
 ## Adding a module

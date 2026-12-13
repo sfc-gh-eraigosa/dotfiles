@@ -50,6 +50,7 @@ coverage_min() {
         fleet)    echo 60 ;;
         gdash)    echo 60 ;;
         mono)     echo 60 ;;
+        gship)    echo 80 ;;
         libs)     echo 80 ;;
         *)        echo "" ;;
     esac
