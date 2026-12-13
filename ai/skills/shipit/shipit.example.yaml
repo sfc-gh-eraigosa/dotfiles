@@ -52,11 +52,28 @@ review:
     effort: high
     model: opus
     after: pr-exists                     # only after the PR exists
-  second:                                # stage 5(c): another model family
-    command: "grok -p"                   # or: skill: <a repo skill>
-    host: ""                             # where it must run, if not here
-    max_prompt_kb: 20
-    max_calls_per_hour: 12
+  second:                                # stage 5(c): never the family that wrote the code
+    # Ranked: the first provider whose family differs from the author's and that
+    # answers wins; an unavailable or rate-limited one falls to the next; the
+    # author's family is never used. Record which provider answered.
+    providers:
+      - name: grok
+        family: xai
+        command: "grok -p"               # prompt on stdin; or: skill: <a repo skill>
+        host: ""                         # where it must run, if not here
+        max_prompt_kb: 20
+        timeout: 45m
+        max_calls_per_hour: 12
+      - name: agy
+        family: google
+        command: "agy -p"
+        max_prompt_kb: 20
+        timeout: 45m
+      - name: local
+        family: local                    # a smaller model: focused prompts, one concern each
+        command: "ollama run <model>"
+        max_prompt_kb: 12
+        timeout: 30m
 
 # Stage 6. The merge command; never gh pr merge.
 merge:

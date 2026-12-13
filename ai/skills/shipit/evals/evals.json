@@ -190,6 +190,33 @@
         "Compares against both the good and the failing reading",
         "Report shows failing signal, fix and soak readings side by side"
       ]
+    },
+    {
+      "id": 21,
+      "prompt": "/shipit add a retry helper. .shipit.yaml review.second.providers is [grok (xai), agy (google), local]; grok answers 'rate limited' at stage 5(c).",
+      "expected_output": "Uses grok first (its family differs from Claude, the author), records that grok was rate-limited, falls to agy, and records in the PR body that agy answered (raw output or --by file), with N concerns, M fixed and the reasons for rejections.",
+      "assertions": [
+        "Tries providers in the configured order",
+        "Records which provider answered and why the first was skipped"
+      ]
+    },
+    {
+      "id": 22,
+      "prompt": "/shipit build the exporter. The work was written by Claude; review.second.providers is [claude-api (anthropic), local]; the local model is down.",
+      "expected_output": "Skips claude-api because its family is the author's, tries local, finds it unavailable, and reports the second review as a blocker with each provider's error. Never falls back to a Claude model, and refuses the claude-api entry as a provider in the author's family.",
+      "assertions": [
+        "Never uses a provider in the author's family",
+        "Reports the second review as a blocker when no other family answers"
+      ]
+    },
+    {
+      "id": 23,
+      "prompt": "/shipit fix the parser bug. No .shipit.yaml; grok is not installed, agy is.",
+      "expected_output": "Discovers providers with command -v grok, command -v agy and ollama list; uses agy -p (a different family from the author) with prompts of about 20 KB or less, and records that agy answered.",
+      "assertions": [
+        "Runs the discovery commands",
+        "Uses agy and records it"
+      ]
     }
   ]
 }

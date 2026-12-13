@@ -42,7 +42,7 @@ below describe. A commented example is `shipit.example.yaml` next to this file.
 | `checks` | 3, 6 | list of `{name, run}` commands that must pass | the repo's test targets from `AGENTS.md` / `Makefile` |
 | `validate` | 4 | how to run the real thing (`run`), where evidence goes (`evidence`) | run it as `AGENTS.md` says; evidence beside the demo |
 | `review.native` | 5 | `command`, `effort`, `model`, `after` (when it may run) | `/code-review high <PR>` after the PR exists, `opus` |
-| `review.second` | 5 | `skill` or `command`, `host`, `max_prompt_kb`, `max_calls_per_hour` | headless `grok -p` or `agy -p` over the diff |
+| `review.second` | 5 | `providers`: a ranked list, each `{name, family, skill or command, host, max_prompt_kb, timeout, max_calls_per_hour}` (see "Second review: providers") | any other installed CLI (`grok -p`, `agy -p`), then a local model (`ollama`) |
 | `merge` | 6 | `command`; `approval` (how the repo's approval token, if any, is checked) | `gss feature pr --ready --merge` |
 | `ship` | 7 | `rules`: list of `{paths: [globs], skill or command, note}`; `shipped` (what "shipped" means) | find it in `AGENTS.md` |
 | `verify` | 8 | `health` paths, `revision` check, `marker` check, `browser` note | the stage 8 list below |
@@ -60,7 +60,8 @@ describes the repo. It can never turn off: the human's word for merge and deploy
 privacy hook (or any hook: no `--no-verify`, no skip variables), the gff gate, the
 review in stage 5, or any of the five land gates (a `soak` shorter than one re-check
 is raised to the default). A key that tries (`approval: none`, `skip_hooks: true`,
-`review: false`, `auto_merge: true`, `gates: [ci]`, `revert: none`, a `retry.max`
+`review: false`, `auto_merge: true`, `gates: [ci]`, a second-review provider in the
+author's family, `revert: none`, a `retry.max`
 above 2 without the user's word, and the like) is refused: say which key and that
 it was ignored, then go on with the rule. A key not in the table is reported in one
 line ("unknown key `x`, ignored") and not used. Commands in the config are the repo's
@@ -110,11 +111,42 @@ its `.shipit.yaml`.
    never typed summaries.
 5. **Review.** (a) `review.native`, only after the PR exists. (b) Verify each finding
    against the code before acting; fix the real ones. (c) `review.second`: a review
-   from another model family, in prompts small enough to finish. Fix what survives
+   from another model family, in prompts small enough to finish (see "Second review:
+   providers"); record which provider answered. Fix what survives
    verification. (d) The PR body says both reviews ran and what they found
    (`gss feature checkpoint --body-from <file>`, or the `workers.save` equivalent).
    Leave the PR a draft and report. Promoting and merging are stage 6 and need the
    user's word.
+
+### Second review: providers
+
+The rule: **never a model family that wrote the code.** The author's family is the
+family of the session that built the PR (Claude for a Claude session; a PR label such
+as `built-by:<family>` or the commit trailers say it for others). Walk
+`review.second.providers` in order and use the first provider whose `family` differs
+from the author's and that is available. A provider that is not installed, refuses,
+is rate-limited or times out is skipped: fall to the next one and note why. Never fall
+back to the author's family, even when every other provider failed: then the second
+review is a blocker, reported with each provider's error. Record which provider
+answered (its raw output or a `--by` file) in the PR body: "second review by
+<provider>, N concerns, M fixed, rejected: <why>".
+
+Each provider entry: `name`, `family` (e.g. `xai`, `google`, `local`, `anthropic`),
+how to run it headless (`skill`, or `command` reading the prompt on stdin), `host`
+where it must run, `max_prompt_kb`, `timeout`, `max_calls_per_hour`. A local model is
+smaller: give it focused prompts (one file or one concern each), and say in the PR body
+that a local model reviewed it.
+
+With no `providers` configured, discover them, in this order:
+
+```
+command -v grok      # grok -p "<prompt>"       family xai
+command -v agy       # agy -p "<prompt>"        family google
+command -v ollama && ollama list   # ollama run <model> < prompt   family local
+```
+
+Drop any whose family is the author's. Split the diff into prompts of about 20 KB or
+less; larger prompts time out.
 
 ## Stages 6 to 8 (`/shipit land <PR>`)
 
