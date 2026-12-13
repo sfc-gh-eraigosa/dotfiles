@@ -170,9 +170,9 @@ GH7="$(mktemp -d)"
 run_fake "$GH7" PATH="$STUB:$PATH" >/dev/null
 assert_eq "$(linked "$GH7" gated)" "yes" "SYNC_SKILLS_GFF_EXPORT=0 (test default): gff is not consulted"
 rm -rf "$STUB" "$GH4" "$GH5" "$GH6" "$GH7"
-# The real repo's deliver and land carry the gate key.
-assert_grep "deliver SKILL.md carries metadata gff: ai.skill.delivery-workflow" '^  gff: ai\.skill\.delivery-workflow$' "${REPO_ROOT}/ai/skills/deliver/SKILL.md"
-assert_grep "land SKILL.md carries metadata gff: ai.skill.delivery-workflow" '^  gff: ai\.skill\.delivery-workflow$' "${REPO_ROOT}/ai/skills/land/SKILL.md"
+# The real repo's shipit carries the gate key; deliver and land are gone.
+assert_grep "shipit SKILL.md carries metadata gff: ai.skill.delivery-workflow" '^  gff: ai\.skill\.delivery-workflow$' "${REPO_ROOT}/ai/skills/shipit/SKILL.md"
+assert_eq "$([ -e "${REPO_ROOT}/ai/skills/deliver" ] || [ -e "${REPO_ROOT}/ai/skills/land" ] && echo present || echo gone)" "gone" "deliver and land are replaced by shipit"
 rm -rf "$FAKE" "$GH" "$GH2" "$GH3"
 
 _test_report

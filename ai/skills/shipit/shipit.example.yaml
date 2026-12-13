@@ -1,0 +1,112 @@
+# .shipit.yaml — how /shipit works in this repo.
+#
+# Copy to the repo root as .shipit.yaml (or to .claude/shipit.yaml). Every key is
+# optional: a missing key means /shipit discovers that part from the repo's
+# AGENTS.md, as it does with no file at all. `/shipit init` writes a starter from
+# what AGENTS.md already says.
+#
+# The config describes the repo and can add checks and gates. It can never turn
+# off the human's word for merge and deploy, the privacy hook (or any hook), the
+# gff gate, the stage 5 reviews, or any of the five land gates. A key that tries is
+# refused and reported; an unknown key is reported and ignored.
+# Never put a credential in this file.
+
+# How work starts and is saved. Each command runs from inside the worktree, as its
+# own command. <name>, <purpose>, <description>, <file> are filled in by /shipit.
+workers:
+  never_main: true                       # never edit, branch or commit in the main checkout
+  start: gss feature start <name> --description "<description>"
+  add: gss feature worker add --feature <name> --purpose <purpose> --description "<description>"
+  save: gss feature checkpoint           # fetch, rebase, push, create/update the draft PR
+  body: gss feature checkpoint --body-from <file>
+  rebase: gss feature rebase
+  restack: gss feature restack
+  merged: gss feature merged
+
+# The planning skill for a large or ambiguous goal (stage 1).
+plan_skill: writing-plans
+
+# Show-and-tell evidence (stage 4).
+demo:
+  skill: demo                            # or: path: "demos/<date>-<slug>/README.md"
+  required: true                         # for implementation PRs
+  exempt:                                # path globs whose PRs need no demo
+    - "docs/**"
+    - "**/*.md"
+
+# Commands that must pass in stage 3 and again in stage 6.
+checks:
+  - name: unit tests
+    run: make test
+  - name: lint
+    run: make lint
+
+# Stage 4: how to run the real thing, and where its evidence goes.
+validate:
+  run: "make run, then exercise the change in a browser or the CLI"
+  evidence: "demos/<date>-<slug>/evidence/"
+
+review:
+  native:                                # stage 5(a)
+    command: /code-review high <PR>
+    effort: high
+    model: opus
+    after: pr-exists                     # only after the PR exists
+  second:                                # stage 5(c): another model family
+    command: "grok -p"                   # or: skill: <a repo skill>
+    host: ""                             # where it must run, if not here
+    max_prompt_kb: 20
+    max_calls_per_hour: 12
+
+# Stage 6. The merge command; never gh pr merge.
+merge:
+  command: gss feature pr --ready --merge
+  approval: "gff get gss.approval-token.enabled; when true the operator writes the token"
+
+# Stage 7. First matching rule wins; `shipped` says what done means (gate 4).
+ship:
+  rules:
+    - paths: ["web/**", "images/defs/web.yaml"]
+      command: "make -C images publish NAME=web"
+      shipped: "image published, digest pinned, the served revision equals the merge commit"
+    - paths: ["docs/**"]
+      shipped: "merged (nothing is served)"
+  shipped: "the artifact exists and matches the merged commit"
+
+# Stage 8 checks; also what each soak re-check runs.
+verify:
+  health: ["/livez", "/readyz"]
+  revision: "build_info revision equals the merged commit"
+  marker: "grep the served bundle for a string only this change contains"
+  browser: "one real interaction, with a screenshot"
+  revert: "a new commit putting the previous pin back; save, ready+merge, re-check"
+
+# Gate 5: re-validate every `every` until `total` has passed since it went live.
+soak:
+  every: 10m
+  total: 30m
+
+# The five land gates are always on and run in this order. Extra gates may be added.
+gates:
+  - reviews
+  - ci
+  - evidence
+  - shipped
+  - soak
+  # - name: changelog entry
+  #   run: "git diff --name-only origin/main...HEAD | grep -q CHANGELOG.md"
+
+# Extra fields for the final report.
+report:
+  - "deploy URL"
+
+# Repo-specific gotchas: read before stage 2 and passed to every sub-agent.
+hazards:
+  - "Run each gss feature command on its own, from inside the worktree."
+
+# Override the sub-agent table (job -> model/effort). Review rows cannot be dropped.
+models:
+  survey: default
+  unit: default
+  hard: opus
+  review: opus/high
