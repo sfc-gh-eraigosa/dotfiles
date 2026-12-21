@@ -3,6 +3,7 @@ package cmd
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
@@ -254,5 +255,97 @@ func TestDetectLocalNamesThisMachine(t *testing.T) {
 		if ip == "" {
 			t.Fatal("detectLocal must not report empty addresses")
 		}
+	}
+}
+
+func TestLocalHostMatchesThisMacsBonjourName(t *testing.T) {
+	me := localHost{Name: "BOX", MDNS: "BOX-10524.local"}
+	if !isLocalHost(sshconf.Host{Alias: "mymac", HostName: "box-10524.local"}, me) {
+		t.Error("a HostName that is our Bonjour name is this machine")
+	}
+	if isLocalHost(sshconf.Host{Alias: "other", HostName: "box-2.local"}, me) {
+		t.Error("another Mac's Bonjour name is not this machine")
+	}
+}
+
+func TestMDNSNameAddsTheLocalDomainOnlyToARealName(t *testing.T) {
+	if got := mdnsName("BOX-10524"); got != "BOX-10524.local" {
+		t.Errorf("mdnsName = %q", got)
+	}
+	if got := mdnsName(""); got != "" {
+		t.Errorf("mdnsName(\"\") = %q, want empty", got)
+	}
+}
+
+// macOS renames a Mac's Bonjour name (`box-10524`) because another Mac
+// already answers to `box.local` — and that Mac's name shares our hostname's
+// short name. Only our own Bonjour name, compared whole, is this machine.
+func TestLocalHostDoesNotTakeTheMacThatOwnsOurPlainBonjourName(t *testing.T) {
+	me := localHost{Name: "BOX", MDNS: "BOX-10524.local"}
+	if isLocalHost(sshconf.Host{Alias: "otherbox", HostName: "box.local"}, me) {
+		t.Error("box.local is the other Mac, not this one")
+	}
+	if !isLocalHost(sshconf.Host{Alias: "otherbox", HostName: "box"}, localHost{Name: "BOX"}) {
+		t.Error("precondition: a bare hostname still matches by short name")
+	}
+}
+
+func TestLocalHostMatchesAnAliasThatIsOurBonjourLabel(t *testing.T) {
+	me := localHost{Name: "BOX", MDNS: "BOX-10524.local"}
+	if !isLocalHost(sshconf.Host{Alias: "box-10524", HostName: "192.168.0.50"}, me) {
+		t.Error("an alias naming our Bonjour label is this machine, even with a stale HostName")
+	}
+	if isLocalHost(sshconf.Host{Alias: "box-2", HostName: "192.168.0.50"}, me) {
+		t.Error("another label is another machine")
+	}
+}
+
+// The other Mac's entry usually carries its own name as the alias (`Host box`)
+// or as the alias alone (`Host box.local`); the alias fallback must not hand
+// it back to us by short name.
+func TestABonjourHostNameIsAVerdictTheAliasCannotOverride(t *testing.T) {
+	me := localHost{Name: "BOX", MDNS: "BOX-10524.local"}
+	for _, h := range []sshconf.Host{
+		{Alias: "box", HostName: "box.local"},
+		{Alias: "box.local"},
+		{Alias: "BOX", HostName: "box.local."},
+	} {
+		if isLocalHost(h, me) {
+			t.Errorf("%+v is the Mac that owns box.local, not this one", h)
+		}
+	}
+	if !isLocalHost(sshconf.Host{Alias: "box", HostName: "box-10524.local"}, me) {
+		t.Error("our own Bonjour name is still this machine")
+	}
+}
+
+// A miss is retried soon, a hit is re-read after the verdict TTL, and a burst
+// of callers costs one read.
+func TestBonjourCacheRetriesAMissAndRereadsAHit(t *testing.T) {
+	clock := time.Unix(0, 0)
+	answers := []string{"", "BOX-10524.local", "BOX-10525.local"}
+	reads := 0
+	c := &bonjourCache{
+		read: func() string { r := answers[reads]; reads++; return r },
+		now:  func() time.Time { return clock },
+	}
+	if got := c.get(); got != "" || reads != 1 {
+		t.Fatalf("first get = %q after %d reads", got, reads)
+	}
+	c.get()
+	if reads != 1 {
+		t.Fatalf("a fresh miss must not be re-read at once (reads = %d)", reads)
+	}
+	clock = clock.Add(bonjourMissTTL)
+	if got := c.get(); got != "BOX-10524.local" || reads != 2 {
+		t.Fatalf("after the miss TTL: %q, reads %d", got, reads)
+	}
+	clock = clock.Add(bonjourMissTTL)
+	if c.get(); reads != 2 {
+		t.Fatalf("a hit must be kept for the verdict TTL (reads = %d)", reads)
+	}
+	clock = clock.Add(localVerdictTTL)
+	if got := c.get(); got != "BOX-10525.local" || reads != 3 {
+		t.Fatalf("a rename must be picked up after the verdict TTL: %q, reads %d", got, reads)
 	}
 }

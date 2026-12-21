@@ -139,3 +139,48 @@ func TestTransportOfNamesOnlyTheLocalLane(t *testing.T) {
 		t.Fatal("a runner with no local lane has nothing to name")
 	}
 }
+
+// A Mac's ssh config entry pointed at its Bonjour name (`box-10524.local`)
+// reaches it on Wi-Fi and Ethernet alike, but that name is not its hostname:
+// macOS suffixes the Bonjour name when the plain one is taken on the LAN.
+// Missing it sent this machine's own update over ssh, where the login
+// keychain is locked and git's credential helper has no token.
+func TestRunsHereWhenSSHDialsThisMacsBonjourName(t *testing.T) {
+	me := localHost{Name: "BOX", IPs: []string{"192.168.0.19"}, MDNS: "BOX-10524.local"}
+	cases := []struct {
+		name string
+		host string
+		want bool
+	}{
+		{"our Bonjour name", "box-10524.local", true},
+		{"our Bonjour name, rooted", "BOX-10524.local.", true},
+		{"our hostname still matches", "box", true},
+		{"another Mac's Bonjour name", "box.local", false},
+		{"our Bonjour label under another domain", "box-10524.corp.example", false},
+		{"our Bonjour label alone", "box-10524", false},
+	}
+	for _, c := range cases {
+		if got := runsHere(me, "op", sshG(c.host, nil)); got != c.want {
+			t.Errorf("%s (%s): runsHere = %v, want %v", c.name, c.host, got, c.want)
+		}
+	}
+	if runsHere(localHost{Name: "box"}, "op", sshG(".local", nil)) {
+		t.Error("a machine with no Bonjour name must not match a bare .local")
+	}
+}
+
+// runsHere and the highlight agree on Bonjour names: with ours known, a
+// `.local` target is ours only if it is ours, even when our hostname was set
+// to the name another Mac now holds.
+func TestRunsHereRefusesABonjourNameThatIsOnlyOurHostname(t *testing.T) {
+	me := localHost{Name: "box.local", MDNS: "box-10524.local"}
+	if runsHere(me, "op", sshG("box.local", nil)) {
+		t.Error("box.local belongs to the other Mac once mDNS renamed us")
+	}
+	if !runsHere(me, "op", sshG("box-10524.local", nil)) {
+		t.Error("our Bonjour name is still this machine")
+	}
+	if !runsHere(localHost{Name: "box.local"}, "op", sshG("box.local", nil)) {
+		t.Error("with no Bonjour name known, the hostname rule is unchanged")
+	}
+}
