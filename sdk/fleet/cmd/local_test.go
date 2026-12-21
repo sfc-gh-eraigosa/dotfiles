@@ -256,3 +256,45 @@ func TestDetectLocalNamesThisMachine(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalHostMatchesThisMacsBonjourName(t *testing.T) {
+	me := localHost{Name: "BOX", MDNS: "BOX-10524.local"}
+	if !isLocalHost(sshconf.Host{Alias: "mymac", HostName: "box-10524.local"}, me) {
+		t.Error("a HostName that is our Bonjour name is this machine")
+	}
+	if isLocalHost(sshconf.Host{Alias: "other", HostName: "box-2.local"}, me) {
+		t.Error("another Mac's Bonjour name is not this machine")
+	}
+}
+
+func TestMDNSNameAddsTheLocalDomainOnlyToARealName(t *testing.T) {
+	if got := mdnsName("BOX-10524"); got != "BOX-10524.local" {
+		t.Errorf("mdnsName = %q", got)
+	}
+	if got := mdnsName(""); got != "" {
+		t.Errorf("mdnsName(\"\") = %q, want empty", got)
+	}
+}
+
+// macOS renames a Mac's Bonjour name (`box-10524`) because another Mac
+// already answers to `box.local` — and that Mac's name shares our hostname's
+// short name. Only our own Bonjour name, compared whole, is this machine.
+func TestLocalHostDoesNotTakeTheMacThatOwnsOurPlainBonjourName(t *testing.T) {
+	me := localHost{Name: "BOX", MDNS: "BOX-10524.local"}
+	if isLocalHost(sshconf.Host{Alias: "otherbox", HostName: "box.local"}, me) {
+		t.Error("box.local is the other Mac, not this one")
+	}
+	if !isLocalHost(sshconf.Host{Alias: "otherbox", HostName: "box"}, localHost{Name: "BOX"}) {
+		t.Error("precondition: a bare hostname still matches by short name")
+	}
+}
+
+func TestLocalHostMatchesAnAliasThatIsOurBonjourLabel(t *testing.T) {
+	me := localHost{Name: "BOX", MDNS: "BOX-10524.local"}
+	if !isLocalHost(sshconf.Host{Alias: "box-10524", HostName: "192.168.0.50"}, me) {
+		t.Error("an alias naming our Bonjour label is this machine, even with a stale HostName")
+	}
+	if isLocalHost(sshconf.Host{Alias: "box-2", HostName: "192.168.0.50"}, me) {
+		t.Error("another label is another machine")
+	}
+}

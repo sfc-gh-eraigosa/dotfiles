@@ -1,9 +1,14 @@
 package cmd
 
 import (
+	"context"
 	"net"
 	"os"
+	"os/exec"
+	"runtime"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/fleet/internal/sshconf"
 )
@@ -39,6 +44,12 @@ func localColorFor(palette string) string {
 type localHost struct {
 	Name string   // os.Hostname(), FQDN or short as the machine reports it
 	IPs  []string // every non-loopback interface address, v4 and v6
+	// MDNS is the macOS Bonjour name, "<LocalHostName>.local"; empty
+	// elsewhere. It is a name of its own, not a spelling of Name: macOS
+	// suffixes it ("box-10524") when another machine on the LAN already
+	// answers to "box", so an ssh config pointed at it (it follows the Mac
+	// across Wi-Fi and Ethernet, unlike an address) never matches Name.
+	MDNS string
 }
 
 // detectLocal is the single impure edge: it asks the OS who we are. Callers
@@ -49,7 +60,53 @@ func detectLocal() localHost {
 		me.Name = strings.TrimSpace(n)
 	}
 	me.IPs = localInterfaceIPs()
+	me.MDNS = bonjourName()
 	return me
+}
+
+// bonjourName is this Mac's Bonjour name, asked of the OS once per process:
+// detectLocal runs for every fresh local-or-not verdict (once per host per
+// localVerdictTTL, every host at once under status), and a subprocess per
+// host per round is a cost for a name that changes only when the machine is
+// renamed. Empty off macOS.
+var bonjourName = sync.OnceValue(func() string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	return mdnsName(bonjourLocalHostName())
+})
+
+// bonjourLocalHostName is the Mac's Bonjour name without its domain
+// (`scutil --get LocalHostName`), or "" when scutil cannot say. It reads the
+// system configuration store, not the network, and answers in milliseconds;
+// the bound keeps a wedged configd from stalling the dashboard's start.
+func bonjourLocalHostName() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "scutil", "--get", "LocalHostName").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// mdnsName is the name Bonjour answers to for a LocalHostName: the name
+// plus ".local". Empty in, empty out, so a Mac that reports nothing matches
+// nothing.
+func mdnsName(localHostName string) string {
+	if localHostName == "" {
+		return ""
+	}
+	return localHostName + ".local"
+}
+
+// sameWholeName compares two names whole, case and a trailing root dot
+// aside. Unlike sameMachineName it never shortens: `desk.local` and
+// `desk.corp.example` are two machines.
+func sameWholeName(a, b string) bool {
+	a = strings.TrimSuffix(strings.TrimSpace(a), ".")
+	b = strings.TrimSuffix(strings.TrimSpace(b), ".")
+	return a != "" && strings.EqualFold(a, b)
 }
 
 // localInterfaceIPs lists this machine's own addresses. Loopback interfaces are
@@ -106,14 +163,28 @@ func isLocalHost(h sshconf.Host, me localHost) bool {
 				return true
 			}
 		}
+	} else if isBonjourTarget(target) && me.MDNS != "" {
+		// A Bonjour name is compared whole, never by its first label: macOS
+		// renamed us `box-10524` BECAUSE another Mac answers to `box.local`,
+		// and that Mac's entry shares our hostname's short name.
+		if sameWholeName(target, me.MDNS) {
+			return true
+		}
 	} else if sameMachineName(target, me.Name) {
 		return true
 	}
 	// The ALIAS is asked separately, and last. A literal HostName that did not
 	// match our addresses is not a verdict: that is exactly the stale-DHCP case
 	// — `Host <our-name>` with a HostName the router reassigned last week — and
-	// returning false there left the operator's own machine unmarked.
-	return sameMachineName(h.Alias, me.Name)
+	// returning false there left the operator's own machine unmarked. On a Mac
+	// the alias may carry the Bonjour label (`Host box-10524`) as well.
+	return sameMachineName(h.Alias, me.Name) || sameMachineName(h.Alias, me.MDNS)
+}
+
+// isBonjourTarget reports whether a name is in Bonjour's `.local` domain.
+func isBonjourTarget(s string) bool {
+	s = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), "."))
+	return strings.HasSuffix(s, ".local")
 }
 
 // isLoopbackTarget covers both spellings of "back at this machine": a literal

@@ -130,8 +130,10 @@ func dialsThisMachine(target string, me localHost) bool {
 		return false
 	}
 	// Whole names only, case aside: `desk.corp.example` and `desk.local`
-	// share a short name and are two machines.
-	return me.Name != "" && strings.EqualFold(strings.TrimSuffix(target, "."), strings.TrimSuffix(me.Name, "."))
+	// share a short name and are two machines. A Mac also answers to its
+	// Bonjour name, which mDNS keeps unique on the LAN and which is the one
+	// name that follows it across Wi-Fi and Ethernet.
+	return sameWholeName(target, me.Name) || sameWholeName(target, me.MDNS)
 }
 
 // sshSettings is every setting the local ssh client would apply to alias

@@ -452,9 +452,10 @@ for 'https://github.com'` while every other host passed.
 
 A host counts as this machine only when `ssh -G <alias>` says the connection
 would land here as you: the address ssh would dial is loopback, one of this
-machine's, or its hostname; the user is you; the port is 22; and there is no
-`ProxyJump` or `ProxyCommand`. Anything else stays on ssh, and so does
-everything under WSL. A batch step still has no terminal, an interactive step
+machine's, its hostname, or on a Mac its Bonjour name (`<LocalHostName>.local`,
+the name that follows it across Wi-Fi and Ethernet); the user is you; the port
+is 22; and there is no `ProxyJump` or `ProxyCommand`. Anything else stays on
+ssh, and so does everything under WSL. A batch step still has no terminal, an interactive step
 still owns it (Ctrl-C stops the step, not `fleet`), and a timeout kills the
 whole step. The capture header of such a run carries `via=local`.
 `FLEET_NO_LOCAL=1` sends every host over ssh again. The dashboard's `s` shell
