@@ -445,7 +445,8 @@ I/O are all injected), so the decision surface is unit-tested without opening a 
   highlight**: `isLocalHost` costs a colour when wrong and says yes on the alias alone;
   `runsHere` runs a script, so it accepts only what `ssh -G` resolves — the address ssh
   would dial is loopback, one of ours, our full hostname, or on macOS our Bonjour name
-  (`<LocalHostName>.local`, read once per process; the one name that follows a Mac across
+  (`<LocalHostName>.local`, cached: re-read after `localVerdictTTL`, a miss retried after
+  `bonjourMissTTL`; the one name that follows a Mac across
   Wi-Fi and Ethernet); same `user`; port 22 (any
   other is a container or VM published here); no `ProxyJump` / `ProxyCommand` — and
   nothing is local under WSL, where the Windows host can share this kernel's addresses. A
@@ -582,7 +583,8 @@ I/O are all injected), so the decision surface is unit-tested without opening a 
   `HostName` stale while the alias still names the box, and a nickname alias says nothing
   about the box while its address still resolves to it. On macOS the Bonjour name
   (`<LocalHostName>.local`) is a name of ours too, compared whole: macOS suffixes it because
-  another Mac owns the plain `<name>.local`, so a `.local` target never matches by short name. Loopback in any spelling (`127.0.0.0/8`,
+  another Mac owns the plain `<name>.local`, so a `.local` target never matches by short name, and is a verdict the alias fallback does
+  not override (`runsHere` applies the same rule). Loopback in any spelling (`127.0.0.0/8`,
   `::1`, `localhost`) is local by definition. There is deliberately **no DNS**: a resolver hang
   would stall startup for a cosmetic highlight, so a name that needs resolving simply does not
   match. Not being in the fleet is SAID (`(not in fleet)`) rather than left to look like an
@@ -592,7 +594,9 @@ I/O are all injected), so the decision surface is unit-tested without opening a 
   data — a model that read the hostname itself would render the developer's machine into every
   test. Pinned by `TestLocalHostMatchesByAlias`,
   `TestLocalHostMatchesThisMacsBonjourName`, `TestLocalHostDoesNotTakeTheMacThatOwnsOurPlainBonjourName`,
-  `TestLocalHostMatchesAnAliasThatIsOurBonjourLabel`, `TestLocalHostMatchesByInterfaceIP`,
+  `TestLocalHostMatchesAnAliasThatIsOurBonjourLabel`,
+  `TestABonjourHostNameIsAVerdictTheAliasCannotOverride`, `TestBonjourCacheRetriesAMissAndRereadsAHit`,
+  `TestRunsHereRefusesABonjourNameThatIsOnlyOurHostname`, `TestLocalHostMatchesByInterfaceIP`,
   `TestLocalHostMatchesLoopback`, `TestLocalHostRejectsEveryOtherMachine`,
   `TestLocalAliasIsDeterministicWhenTwoBlocksMatch`,
   `TestBannerSaysWhenThisMachineIsNotInTheFleet`, `TestBannerStaysInsideThePanel`,

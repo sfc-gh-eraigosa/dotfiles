@@ -129,11 +129,17 @@ func dialsThisMachine(target string, me localHost) bool {
 		}
 		return false
 	}
+	// A Mac answers to its Bonjour name, which mDNS keeps unique on the LAN
+	// and which is the one name that follows it across Wi-Fi and Ethernet.
+	// When we know ours, a `.local` target is ours only if it IS ours: a
+	// hostname set to `box.local` does not make `box.local` us once mDNS has
+	// renamed us `box-10524` because another Mac holds it (isLocalHost's rule).
+	if isBonjourTarget(target) && me.MDNS != "" {
+		return sameWholeName(target, me.MDNS)
+	}
 	// Whole names only, case aside: `desk.corp.example` and `desk.local`
-	// share a short name and are two machines. A Mac also answers to its
-	// Bonjour name, which mDNS keeps unique on the LAN and which is the one
-	// name that follows it across Wi-Fi and Ethernet.
-	return sameWholeName(target, me.Name) || sameWholeName(target, me.MDNS)
+	// share a short name and are two machines.
+	return sameWholeName(target, me.Name)
 }
 
 // sshSettings is every setting the local ssh client would apply to alias

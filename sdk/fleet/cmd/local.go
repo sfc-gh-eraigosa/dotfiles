@@ -60,21 +60,56 @@ func detectLocal() localHost {
 		me.Name = strings.TrimSpace(n)
 	}
 	me.IPs = localInterfaceIPs()
-	me.MDNS = bonjourName()
+	if runtime.GOOS == "darwin" {
+		me.MDNS = bonjour.get()
+	}
 	return me
 }
 
-// bonjourName is this Mac's Bonjour name, asked of the OS once per process:
-// detectLocal runs for every fresh local-or-not verdict (once per host per
-// localVerdictTTL, every host at once under status), and a subprocess per
-// host per round is a cost for a name that changes only when the machine is
-// renamed. Empty off macOS.
-var bonjourName = sync.OnceValue(func() string {
-	if runtime.GOOS != "darwin" {
-		return ""
+// bonjour is this Mac's Bonjour name, shared by every verdict: detectLocal
+// runs once per host per localVerdictTTL, every host at once under status,
+// and one subprocess per host per round would be a cost for a name that
+// rarely changes.
+var bonjour = &bonjourCache{
+	read: func() string { return mdnsName(bonjourLocalHostName()) },
+	now:  time.Now,
+}
+
+// bonjourCache keeps the Bonjour name for a while, not for the process:
+// macOS renames it on a conflict (`box-10524` → `box-10525`) while a
+// dashboard stays open, so a found name is read again after localVerdictTTL,
+// and a miss (scutil slow or failing) is retried after bonjourMissTTL rather
+// than kept — an empty name is exactly the bug that sent this Mac's own
+// update over ssh. The lock is held across the read, so a burst of verdicts
+// costs one scutil, not one per host.
+type bonjourCache struct {
+	read func() string
+	now  func() time.Time
+
+	mu  sync.Mutex
+	val string
+	at  time.Time
+	ok  bool
+}
+
+// bonjourMissTTL is how long an empty answer is trusted before scutil is
+// asked again: long enough that a burst of verdicts does not queue behind a
+// slow configd, short enough that the next round tries again.
+const bonjourMissTTL = 5 * time.Second
+
+func (c *bonjourCache) get() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ttl := localVerdictTTL
+	if c.val == "" {
+		ttl = bonjourMissTTL
 	}
-	return mdnsName(bonjourLocalHostName())
-})
+	if c.ok && c.now().Sub(c.at) < ttl {
+		return c.val
+	}
+	c.val, c.at, c.ok = c.read(), c.now(), true
+	return c.val
+}
 
 // bonjourLocalHostName is the Mac's Bonjour name without its domain
 // (`scutil --get LocalHostName`), or "" when scutil cannot say. It reads the
@@ -164,12 +199,13 @@ func isLocalHost(h sshconf.Host, me localHost) bool {
 			}
 		}
 	} else if isBonjourTarget(target) && me.MDNS != "" {
-		// A Bonjour name is compared whole, never by its first label: macOS
-		// renamed us `box-10524` BECAUSE another Mac answers to `box.local`,
-		// and that Mac's entry shares our hostname's short name.
-		if sameWholeName(target, me.MDNS) {
-			return true
-		}
+		// A Bonjour name is a verdict, compared whole against ours and never
+		// by its first label: macOS renamed us `box-10524` BECAUSE another Mac
+		// answers to `box.local`, and that Mac's entry (`Host box`, or
+		// `Host box.local` with no HostName) shares our hostname's short name.
+		// Nor does the alias fallback below apply: mDNS answers for whoever
+		// owns the name now, so a Bonjour HostName is never a stale lease.
+		return sameWholeName(target, me.MDNS)
 	} else if sameMachineName(target, me.Name) {
 		return true
 	}

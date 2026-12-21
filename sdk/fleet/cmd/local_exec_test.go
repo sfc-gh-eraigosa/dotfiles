@@ -168,3 +168,19 @@ func TestRunsHereWhenSSHDialsThisMacsBonjourName(t *testing.T) {
 		t.Error("a machine with no Bonjour name must not match a bare .local")
 	}
 }
+
+// runsHere and the highlight agree on Bonjour names: with ours known, a
+// `.local` target is ours only if it is ours, even when our hostname was set
+// to the name another Mac now holds.
+func TestRunsHereRefusesABonjourNameThatIsOnlyOurHostname(t *testing.T) {
+	me := localHost{Name: "box.local", MDNS: "box-10524.local"}
+	if runsHere(me, "op", sshG("box.local", nil)) {
+		t.Error("box.local belongs to the other Mac once mDNS renamed us")
+	}
+	if !runsHere(me, "op", sshG("box-10524.local", nil)) {
+		t.Error("our Bonjour name is still this machine")
+	}
+	if !runsHere(localHost{Name: "box.local"}, "op", sshG("box.local", nil)) {
+		t.Error("with no Bonjour name known, the hostname rule is unchanged")
+	}
+}
