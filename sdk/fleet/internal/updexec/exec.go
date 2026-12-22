@@ -36,7 +36,12 @@ type Result struct {
 	Duration time.Duration
 	Reason   string
 	Notes    []string // remote lines prefixed "fleet: ", prefix stripped
-	Attempts int
+	// Warnings are a workstation step's "WARNING: " lines, prefix stripped.
+	Warnings []string
+	// OnWorkstation: it ran on this machine, so its exit code is its script's own
+	// and never one of the codes fleet's preamble defines.
+	OnWorkstation bool
+	Attempts      int
 	// MaxAttempts is the retry budget Attempts is measured against — set at
 	// every return point of runWithRetry (and the synthesized restore's
 	// fixed 3-attempt policy in runRestore), so a report line can show
@@ -156,14 +161,14 @@ func (c Console) emit(host string, l runner.Line) {
 // exported-answers prefix) — the result was "... || exit 92;  && cd ...", a
 // syntax error on EVERY TUI background run step.
 func (c Console) runScript(st updplan.Step, script string) string {
-	if st.Kind != updplan.KindRun || c.Preamble == nil {
+	if st.Kind != updplan.KindRun || c.Preamble == nil || st.OnWorkstation() {
 		return script
 	}
 	return c.Preamble(st) + script
 }
 
 func (c Console) runStdin(st updplan.Step) string {
-	if st.Kind != updplan.KindRun || c.Stdin == nil {
+	if st.Kind != updplan.KindRun || c.Stdin == nil || st.OnWorkstation() {
 		return ""
 	}
 	return c.Stdin(st)
@@ -180,6 +185,15 @@ func (c Console) runStdin(st updplan.Step) string {
 func (c Console) Batch(ctx context.Context, host string, st updplan.Step, script string) (string, error) {
 	var out []string
 	var err error
+
+	if st.OnWorkstation() {
+		w, ok := c.R.(workstationRunner)
+		if !ok {
+			return "", fmt.Errorf("step %s runs on the workstation, which this runner cannot do", st.ID)
+		}
+		c.R = w.OnWorkstation()
+		script = "export FLEET_HOST=" + ShQuote(host) + "; " + script
+	}
 
 	// Prefer the split capability so stderr can be told from progress; a
 	// runner without it (every pre-existing test double) streams merged, and
@@ -203,10 +217,57 @@ func (c Console) Batch(ctx context.Context, host string, st updplan.Step, script
 	if errors.Is(err, exec.ErrWaitDelay) && !isExitError(err) {
 		err = nil
 	}
-	if rawExitCode(err) == 255 {
+	if rawExitCode(err) == 255 && !st.OnWorkstation() { // here 255 is the script's own
 		err = fmt.Errorf("%w: %v", ErrTransport, err)
 	}
 	return strings.Join(out, "\n"), err
+}
+
+// workstationRunner is an OPTIONAL capability of a runner.Runner: one that can
+// run a command on the machine fleet runs on, whatever host it is given. A
+// runner without it fails a workstation step; the script never goes to the host.
+type workstationRunner interface {
+	OnWorkstation() runner.Runner
+}
+
+// workstationTurn is held by a workstation step while it runs. The TUI updates
+// hosts at once, and their workstation steps share one machine and often one
+// checkout. It covers this process's workstation steps and nothing else.
+var workstationTurn = make(chan struct{}, 1)
+
+// localLane is an OPTIONAL capability of a StepIO lane: is host this machine?
+type localLane interface{ sameMachine(host string) bool }
+
+func (c Console) sameMachine(host string) bool {
+	m, ok := c.R.(interface{ SameMachine(string) bool })
+	return ok && m.SameMachine(host)
+}
+
+// takeTurn waits until no other host's workstation step runs, outside the step's
+// own timeout. Only a cancel ends the wait early. The operator is told, through
+// the lane when it can, as a silent row looks hung.
+func (e Executor) takeTurn(w LineWriter, id string) (done func(), err error) {
+	if !e.turn {
+		return func() {}, nil
+	}
+	done = func() { <-workstationTurn }
+	select {
+	case workstationTurn <- struct{}{}:
+		return done, nil
+	default:
+	}
+	msg := fmt.Sprintf("fleet: step %s is waiting for another host's step on this machine", id)
+	if c, ok := e.IO.(interface{ emit(string, runner.Line) }); ok {
+		c.emit(e.turnHost, runner.Line{Text: msg})
+	} else {
+		w.Line(msg)
+	}
+	select {
+	case workstationTurn <- struct{}{}:
+		return done, nil
+	case <-e.ctx().Done():
+		return nil, e.ctx().Err()
+	}
 }
 
 // interactiveCtxRunner is an OPTIONAL capability of a runner.Runner: one
@@ -237,16 +298,10 @@ type interactiveCtxRunner interface {
 // with a runner that lacks the capability is rare, and an honest "ran to
 // completion" beats a dishonest "timed out" that leaves the child alive.
 //
-// This used to ALSO gate on ctx.Deadline() before even checking the
-// capability — redundant: a runner asserting interactiveCtxRunner already
-// handles the no-deadline case correctly (see above), so the extra branch
-// only ever chose the SAME method the assertion would have, at the cost of
-// a second, easy-to-drift place this decision lived.
+// The capability is used with no deadline too: ctx is also how a cancel (Ctrl-C,
+// SIGTERM) reaches the child.
 func (c Console) Interactive(ctx context.Context, host string, st updplan.Step, script string) error {
 	script = c.runScript(st, script)
-	if _, ok := ctx.Deadline(); !ok {
-		return c.R.RunInteractive(host, script)
-	}
 	if icr, ok := c.R.(interactiveCtxRunner); ok {
 		return icr.RunInteractiveCtx(ctx, host, script)
 	}
@@ -397,7 +452,11 @@ type Executor struct {
 	Local updplan.Local // "" = per-repo policy; else overrides every repo (--local / --force)
 
 	NoRestore, Reset, NoRetry bool
-	Timeout                   time.Duration // >0 overrides every batch step (--timeout)
+
+	// LeaveCutOff skips restores after a cancel that cut off a script on a remote
+	// host: only the ssh ended, and the script may still be using the clone.
+	LeaveCutOff bool
+	Timeout     time.Duration // >0 overrides every batch step (--timeout)
 
 	// Transport names how a host is reached when that is worth recording:
 	// "local" when fleet runs the steps in place because the host is the
@@ -407,7 +466,11 @@ type Executor struct {
 	// runCtx is RunHostCtx's context, carried on the value receiver so every
 	// step, retry and backoff of that one run sees it. Unexported: a caller
 	// cancels through RunHostCtx, never by building an Executor around one.
-	runCtx context.Context
+	runCtx   context.Context
+	here     bool // the host is this machine; asked once, as a laptop's addresses change
+	turn     bool // each attempt takes workstationTurn
+	turnHost string
+	cutOff   bool // see LeaveCutOff
 }
 
 func (e Executor) ctx() context.Context {
@@ -482,6 +545,9 @@ func (e Executor) RunHost(host string, p updplan.Plan) HostReport {
 // operator's stashed work or leave the clone on the target branch.
 func (e Executor) RunHostCtx(ctx context.Context, host string, p updplan.Plan) HostReport {
 	e.runCtx = ctx
+	if l, ok := e.IO.(localLane); ok {
+		e.here = l.sameMachine(host)
+	}
 	started := e.now()
 	via := ""
 	if e.Transport != nil {
@@ -532,6 +598,9 @@ func (e Executor) RunHostCtx(ctx context.Context, host string, p updplan.Plan) H
 			// A step that failed because the cancel killed it (an
 			// interactive gh login, say) was cancelled, not failed.
 			res.Status, res.Reason = Cancelled, "cancelled"
+		}
+		if res.Status == Cancelled {
+			e.cutOff = e.LeaveCutOff && st.Kind == updplan.KindRun && !st.OnWorkstation() && !e.here
 		}
 		status[st.ID] = res.Status
 		rep.Results = append(rep.Results, res)
@@ -594,13 +663,17 @@ func (e Executor) noteOutcome(w LineWriter, host string, res Result) {
 	}
 	switch res.Status {
 	case Skipped, Failed:
-		if em, ok := e.IO.(stderrEmitter); ok && em.emitStderr(host, line) {
-			return
-		}
-		w.Line(StderrMark + line)
+		e.warn(w, host, line)
 	case DepFailed:
 		w.Line(line)
 	}
+}
+
+func (e Executor) warn(w LineWriter, host, line string) {
+	if em, ok := e.IO.(stderrEmitter); ok && em.emitStderr(host, line) {
+		return
+	}
+	w.Line(StderrMark + line)
 }
 
 // firstStopBlocker returns the id of the first need whose own status is not
@@ -730,13 +803,17 @@ func (e Executor) noteRestoreDisabled(rep *HostReport, stepID string, pi *restor
 // last used the repo instead.
 func (e Executor) fireDueRestores(w LineWriter, host string, p updplan.Plan, pending map[string]*restoreInfo, stepID string, rep *HostReport) {
 	for name, pi := range pending {
-		last, ok := p.LastStepUsing(name)
+		last, ok := p.LastStepUsing(name, e.here)
 		if !ok || last != stepID {
 			continue
 		}
 		repo := p.Repos[name]
 		if e.restoreDisabled(repo) {
 			e.noteRestoreDisabled(rep, stepID, pi)
+		} else if e.cutOff {
+			if pi.armed {
+				e.warn(w, host, e.leftAsIs(host, repo, pi))
+			}
 		} else {
 			rres := e.runRestore(w, host, repo, pi)
 			rep.Results = append(rep.Results, rres)
@@ -744,6 +821,15 @@ func (e Executor) fireDueRestores(w LineWriter, host string, p updplan.Plan, pen
 		}
 		delete(pending, name)
 	}
+}
+
+// leftAsIs tells the operator how to put a repo back by hand.
+func (e Executor) leftAsIs(host string, repo updplan.Repo, pi *restoreInfo) string {
+	line := fmt.Sprintf("fleet: %s: left %s as it is, because the script that was cut off may still be using it. Once it has ended, run there: git checkout %s", host, repo.Path, pi.orig)
+	if pi.sha != "" {
+		line += " && git stash apply " + pi.sha
+	}
+	return line
 }
 
 // runRestore runs the synthesized "<repo>.restore" step under its FIXED
@@ -765,8 +851,9 @@ func (e Executor) runRestore(w LineWriter, host string, repo updplan.Repo, pi *r
 		On:       []updplan.RetryOn{updplan.RetryOnTransport},
 		Backoff:  updplan.Default().Defaults.Retry.Backoff,
 	}
-	return e.runWithRetry(w, id, updplan.KindSync, false, fixed, 5*time.Minute, false,
+	res := e.runWithRetry(w, id, updplan.KindSync, false, fixed, 5*time.Minute, false,
 		updplan.Expect{Exit: []int{0}}, call)
+	return res
 }
 
 // LabeledScript is one script Executor.RunHost might send for a step,
@@ -843,6 +930,9 @@ func (e Executor) Scripts(p updplan.Plan, st updplan.Step) ([]LabeledScript, err
 		if st.Interactive {
 			label = "run (interactive)"
 		}
+		if st.OnWorkstation() {
+			label = "run (on this machine, FLEET_HOST=<host>)"
+		}
 		return []LabeledScript{{Label: label, Script: rs}}, nil
 
 	case updplan.KindGhAuth:
@@ -866,6 +956,7 @@ func (e Executor) Scripts(p updplan.Plan, st updplan.Step) ([]LabeledScript, err
 
 // runStepWithRetry dispatches a plan step to its kind-specific handler.
 func (e Executor) runStepWithRetry(w LineWriter, host string, st updplan.Step, p updplan.Plan) Result {
+	e.turn, e.turnHost = st.OnWorkstation(), host
 	switch st.Kind {
 	case updplan.KindSync:
 		return e.runSync(w, host, st, p)
@@ -893,7 +984,16 @@ func (e Executor) runRun(w LineWriter, host string, st updplan.Step, p updplan.P
 		}
 		return e.IO.Batch(ctx, host, st, script)
 	}
-	return e.runWithRetry(w, st.ID, st.Kind, st.Interactive, st.Retry, e.effectiveTimeout(st), e.NoRetry, st.Expect, call)
+	var warnings []string // every attempt's, like Notes
+	res := e.runWithRetry(w, st.ID, st.Kind, st.Interactive, st.Retry, e.effectiveTimeout(st), e.NoRetry, st.Expect, func(ctx context.Context) (string, error) {
+		out, err := call(ctx)
+		if st.OnWorkstation() {
+			warnings = append(warnings, linesWithPrefix(out, "WARNING: ")...)
+		}
+		return out, err
+	})
+	res.Warnings, res.OnWorkstation = warnings, st.OnWorkstation()
+	return res
 }
 
 // errSkip marks a sync outcome that is neither ok nor a failure: the step
@@ -1106,12 +1206,18 @@ func (e Executor) runWithRetry(
 			w.Line(InteractiveNote)
 		}
 
+		done, err := e.takeTurn(w, id)
+		if err != nil {
+			callErr = err
+			break
+		}
 		ctx := e.ctx()
 		var cancel context.CancelFunc
 		if timeout > 0 {
 			ctx, cancel = context.WithTimeout(ctx, timeout)
 		}
 		out, callErr = call(ctx)
+		done()
 		if cancel != nil {
 			cancel()
 		}
@@ -1274,11 +1380,14 @@ func containsInt(xs []int, v int) bool {
 
 // parseNotes extracts every "fleet: " prefixed line from a script's output,
 // with the prefix stripped.
-func parseNotes(out string) []string {
+func parseNotes(out string) []string { return linesWithPrefix(out, "fleet: ") }
+
+// linesWithPrefix returns out's lines that start with prefix, without it.
+func linesWithPrefix(out, prefix string) []string {
 	var notes []string
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
-		if v, ok := strings.CutPrefix(line, "fleet: "); ok {
+		if v, ok := strings.CutPrefix(line, prefix); ok {
 			notes = append(notes, v)
 		}
 	}

@@ -100,8 +100,8 @@ func (p Plan) InputsFor(st Step) []Input {
 	var out []Input
 	for _, in := range p.Inputs {
 		if len(in.NeededBy) == 0 {
-			// Unqualified inputs go to run steps only.
-			if st.Kind == KindRun {
+			// Unqualified inputs go to the host's run steps only.
+			if st.Kind == KindRun && !st.OnWorkstation() {
 				out = append(out, in)
 			}
 			continue
@@ -156,8 +156,10 @@ func (in Input) Check(val string) error {
 // the operator is made to supply and that silently reaches nothing.
 func parseInputs(in []wireInput, steps []Step) ([]Input, error) {
 	kinds := make(map[string]Kind, len(steps))
+	here := make(map[string]bool, len(steps))
 	for _, st := range steps {
 		kinds[st.ID] = st.Kind
+		here[st.ID] = st.OnWorkstation()
 	}
 	errs := &errCollector{}
 	seen := make(map[string]bool, len(in))
@@ -270,6 +272,8 @@ func parseInputs(in []wireInput, steps []Step) ([]Input, error) {
 				// (updexec.Console gates both on KindRun); a value bound to a
 				// sync or gh-auth step would be demanded and then dropped.
 				errs.addf(scope, "needed_by: %q is a %s step — only a run step receives inputs", id, kind)
+			case here[id]:
+				errs.addf(scope, "needed_by: %q runs on the workstation — inputs go to the host's steps", id)
 			}
 		}
 

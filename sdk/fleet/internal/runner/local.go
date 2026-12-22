@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 )
 
 // noLocalEnv is the escape hatch, the sibling of FLEET_NO_MUX: set, every
@@ -17,7 +18,20 @@ const noLocalEnv = "FLEET_NO_LOCAL"
 // far as this Exec was told (Exec.Local). The zero Exec knows of no local
 // host, so every caller that does not opt in keeps going over ssh.
 func (e Exec) IsLocal(host string) bool {
-	return e.Local != nil && os.Getenv(noLocalEnv) == "" && e.Local(host)
+	return e.workstation || e.Local != nil && os.Getenv(noLocalEnv) == "" && e.Local(host)
+}
+
+// SameMachine reports whether host IS this machine, whichever way it is reached:
+// FLEET_NO_LOCAL changes the transport, not the machine. Where nothing can tell
+// (the zero Exec, WSL) it says no.
+func (e Exec) SameMachine(host string) bool { return e.Local != nil && e.Local(host) }
+
+// OnWorkstation is e with every command run in a shell on this machine, for a
+// plan step that is about a host but does not run on it. FLEET_NO_LOCAL does
+// not apply: such a step has no ssh form.
+func (e Exec) OnWorkstation() Runner {
+	e.workstation = true
+	return e
 }
 
 // cmd is the fork between the two transports for every BATCH lane: sshArgs +
@@ -52,6 +66,9 @@ func (e Exec) interactiveCmd(ctx context.Context, host string, argv []string) (*
 	}
 	c := sshCmd(ctx, append(e.interactiveArgs(host), argv...))
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	// Asked to stop, not killed: ssh -t puts the terminal back only if it gets to
+	// exit. WaitDelay kills one that does not. (A local command keeps killGroup.)
+	c.Cancel = func() error { return c.Process.Signal(syscall.SIGTERM) }
 	return c, func() {}
 }
 

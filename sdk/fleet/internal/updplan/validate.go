@@ -410,6 +410,20 @@ func parseSteps(in []wireStep, defs Defaults, repos map[string]Repo) ([]Step, er
 		}
 		st.Interactive = interactive
 
+		switch RunsOn(w.RunsOn) {
+		case "", RunsOnHost:
+		case RunsOnWorkstation:
+			if st.Kind != KindRun && st.Kind != "" {
+				errs.addf(scope, "runs_on: only run steps may run on the workstation")
+			}
+			if interactive {
+				errs.addf(scope, "runs_on: a workstation step cannot be interactive")
+			}
+			st.RunsOn = RunsOnWorkstation
+		default:
+			errs.addf(scope, "runs_on: must be host or workstation, got %q", w.RunsOn)
+		}
+
 		st.Needs = append([]string(nil), w.Needs...)
 
 		exit := w.Expect.Exit

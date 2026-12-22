@@ -564,6 +564,7 @@ update:
       kind: sync | run | gh-auth
       repo: <name>                      # sync: required; run: optional (adds `cd <path> &&`); gh-auth: forbidden
       run: <shell>                      # run only, required; VERBATIM — no quoting, no filtering (see trust boundary)
+      runs_on: host                     # run only; workstation = the machine fleet runs on, once per host (below)
       interactive: false                # run only; true = `ssh -t`, terminal handed over, never retried
       hostname: github.com              # gh-auth only
       needs: [<id>, ...]                # existing ids, not self, acyclic
@@ -588,6 +589,17 @@ Step kinds:
 - **`run`** — `cd <path> && <run>` (or just `<run>` with no `repo`), batch or, with
   `interactive: true`, over `ssh -t`. `WINSETUP_ANSWER` / `GEMINI_TEARDOWN_ANSWER` / `WSLNET_ANSWER`
   from your local environment are exported into run steps only.
+  `runs_on: workstation` runs it on the machine you are typing on instead, once per
+  host, with the host's ssh alias in `$FLEET_HOST`: for a check, or a fix, the host
+  cannot do for itself before it is updated. It is sent no inputs and no sudo password
+  (it does see your own environment), and cannot be interactive. With a `repo:` it
+  starts in that same path on your machine, so the checkout must be there too. Steps
+  for different hosts in one fleet take turns. Nothing else is locked: updating your own machine,
+  or a second fleet, can change that checkout meanwhile, so keep the step safe to run beside one.
+  Under WSL fleet can't tell which host is your machine: updating it puts a carried branch back
+  before a later workstation step. Closing `fleet tui`'s terminal leaves a running step to finish. Lines it writes to stderr starting `WARNING:` show as
+  warnings, in the report too, so a check that should not stop the update prints one and exits 0. An older
+  fleet refuses a plan with this key: update fleet on every workstation first.
 - **`gh-auth`** — `gh auth status` in batch; only if that fails, `gh auth login --web`
   + `gh auth setup-git` interactively, then one re-check. An authenticated host makes
   zero interactive calls; `gh` missing reads `gh not installed`, not an auth failure;

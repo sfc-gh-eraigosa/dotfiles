@@ -34,6 +34,14 @@ const (
 	OnFailureContinue OnFailure = "continue"
 )
 
+// RunsOn is which machine a run step's script runs on.
+type RunsOn string
+
+const (
+	RunsOnHost        RunsOn = "host" // the host being updated (the default)
+	RunsOnWorkstation RunsOn = "workstation"
+)
+
 // Local is a repo's local-changes policy.
 type Local string
 
@@ -125,6 +133,7 @@ type Step struct {
 	Kind        Kind
 	Repo        string
 	Run         string
+	RunsOn      RunsOn // "" = host
 	Interactive bool
 	Needs       []string
 	Expect      Expect
@@ -133,6 +142,10 @@ type Step struct {
 	Timeout     time.Duration // resolved: defaults merged in by Parse
 	Retry       Retry         // resolved: defaults merged in by Parse
 }
+
+// OnWorkstation reports whether the step runs on the machine fleet itself runs
+// on, once per host being updated, instead of on that host.
+func (s Step) OnWorkstation() bool { return s.RunsOn == RunsOnWorkstation }
 
 // Repo is one repository the plan knows how to sync. Path is always the
 // REMOTE path after Parse: absolute or "~/…", never relative.
@@ -363,6 +376,7 @@ type wireStep struct {
 	Kind        string     `yaml:"kind"`
 	Repo        string     `yaml:"repo"`
 	Run         string     `yaml:"run"`
+	RunsOn      string     `yaml:"runs_on"`
 	Interactive *bool      `yaml:"interactive"`
 	Hostname    string     `yaml:"hostname"`
 	Needs       []string   `yaml:"needs"`

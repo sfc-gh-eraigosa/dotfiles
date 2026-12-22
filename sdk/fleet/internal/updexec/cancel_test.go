@@ -139,3 +139,35 @@ func TestRestoreStillRunsAfterCancel(t *testing.T) {
 		t.Fatalf("restore must run after a cancel: %+v", rr)
 	}
 }
+
+func TestACutOffRemoteScriptKeepsItsClone(t *testing.T) {
+	var lines []string
+	out := memOutput{lines: &lines}
+	io := newFakeIO().
+		on("git rev-parse --git-dir", "state=dirty branch=main", nil).
+		on("orig=$(git symbolic-ref", "fleet: orig=main\nfleet: carried stash=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa from=main", nil).
+		on(restoreFailedMarker, "", nil).
+		blockOn("./build.sh")
+	p := updplan.Plan{
+		Repos: map[string]updplan.Repo{"dotfiles": syncRepo("dotfiles", updplan.LocalCarry)},
+		Steps: []updplan.Step{
+			syncStep("dotfiles.sync", "dotfiles"),
+			runStep("dotfiles.build", "dotfiles", "./build.sh", "dotfiles.sync"),
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := runHostAsync(Executor{IO: io, Out: out, LeaveCutOff: true}, ctx, "alpha", p)
+	waitForCall(t, io, "./build.sh")
+	cancel()
+	rep := awaitReport(t, done)
+
+	if b, _ := resultFor(rep, "dotfiles.build"); b.Status != Cancelled {
+		t.Fatalf("dotfiles.build = %+v, want cancelled", b)
+	}
+	if rr, ok := resultFor(rep, "dotfiles.restore"); ok {
+		t.Fatalf("the script may still be using the clone: %+v", rr)
+	}
+	if log := strings.Join(lines, "\n"); !strings.Contains(log, "git checkout main && git stash apply aaaa") {
+		t.Fatal(log)
+	}
+}

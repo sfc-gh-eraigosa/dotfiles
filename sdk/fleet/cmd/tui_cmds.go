@@ -320,19 +320,37 @@ func bgDoneErr(rep updexec.HostReport) error {
 	if rep.NeedsTerminal() {
 		return errNeedsTerminal
 	}
+	here := false
 	for _, r := range rep.Results {
 		if r.Status != updexec.OK {
+			if r.OnWorkstation { // its exit code is its own; a host step may still say more
+				here = true
+				continue
+			}
+			if here && r.Status == updexec.DepFailed {
+				continue
+			}
 			switch r.Exit {
 			case rcSudoNoCache:
 				return fmt.Errorf("%w: %w", errSudoNotInherited, rep.Err())
 			case rcSudoFixupInert:
 				return fmt.Errorf("%w: %w: %w", errSudoNotInherited, errSudoFixupInert, rep.Err())
 			}
+			if here && explainExitCode(r.Exit) != "" { // say what stopped the host, not the preflight
+				return fmt.Errorf("step %s: %s", r.Step, r.Reason)
+			}
 			break
 		}
 	}
+	if here {
+		return fmt.Errorf("%w: %w", errOnWorkstation, rep.Err())
+	}
 	return rep.Err()
 }
+
+// errOnWorkstation marks a run whose failing step ran on this machine. Its exit
+// code is the script's own, so explainExit must not read fleet's meaning into it.
+var errOnWorkstation = errors.New("on this machine")
 
 // sudoGateFailed reports whether a background run's error is the sudoGate's
 // (see errSudoNotInherited).
@@ -347,6 +365,9 @@ func explainExit(err error) string {
 		return ""
 	}
 	s := err.Error()
+	if errors.Is(err, errOnWorkstation) {
+		return s
+	}
 	for _, code := range []int{rcSudoAuth, rcSudoNoCache, rcSudoFixupInert, rcInputFlag, rcInputDiscover} {
 		if strings.Contains(s, fmt.Sprint(code)) {
 			return explainExitCode(code)
