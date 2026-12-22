@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -42,6 +43,9 @@ update:
 			time.Sleep(10 * time.Millisecond)
 		}
 	}()
+	die := dieOf
+	dieOf = context.Cause // the test must outlive it
+	defer func() { dieOf = die }()
 	opened := &openedLogs{}
 	var out bytes.Buffer
 	if err := runUpdateWith(&out, []string{"a", "b"}, runner.Exec{}, opened); err == nil {
@@ -104,21 +108,6 @@ func TestAFailedWorkstationStepDoesNotHideTheSudoGate(t *testing.T) {
 	}}
 	if err := bgDoneErr(rep); !sudoGateFailed(err) {
 		t.Fatalf("%v", err)
-	}
-}
-
-// A closing terminal hangs up more than once; the restores must get to run.
-func TestASecondHangupDoesNotEndFleet(t *testing.T) {
-	ctx, stop := cancelOnSignal(t.Context())
-	defer stop()
-	for range 2 {
-		_ = syscall.Kill(os.Getpid(), syscall.SIGHUP)
-		select {
-		case <-ctx.Done():
-		case <-time.After(5 * time.Second):
-			t.Fatal("not cancelled")
-		}
-		time.Sleep(50 * time.Millisecond)
 	}
 }
 

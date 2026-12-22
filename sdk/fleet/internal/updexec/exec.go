@@ -453,10 +453,10 @@ type Executor struct {
 
 	NoRestore, Reset, NoRetry bool
 
-	// LeaveCutOff skips restores after a cancel that cut off a script on a remote
-	// host: only the ssh ended, and the script may still be using the clone.
-	LeaveCutOff bool
-	Timeout     time.Duration // >0 overrides every batch step (--timeout)
+	// StopOnCancel returns as soon as a cancel has ended the step in flight, with no
+	// restores: the caller is about to die of a signal.
+	StopOnCancel bool
+	Timeout      time.Duration // >0 overrides every batch step (--timeout)
 
 	// Transport names how a host is reached when that is worth recording:
 	// "local" when fleet runs the steps in place because the host is the
@@ -470,7 +470,6 @@ type Executor struct {
 	here     bool // the host is this machine; asked once, as a laptop's addresses change
 	turn     bool // each attempt takes workstationTurn
 	turnHost string
-	cutOff   bool // see LeaveCutOff
 }
 
 func (e Executor) ctx() context.Context {
@@ -594,13 +593,14 @@ func (e Executor) RunHostCtx(ctx context.Context, host string, p updplan.Plan) H
 		}
 
 		res := e.runStepWithRetry(w, host, st, p)
+		if ctx.Err() != nil && e.StopOnCancel {
+			w.Close("cancelled")
+			return rep
+		}
 		if res.Status == Failed && ctx.Err() != nil {
 			// A step that failed because the cancel killed it (an
 			// interactive gh login, say) was cancelled, not failed.
 			res.Status, res.Reason = Cancelled, "cancelled"
-		}
-		if res.Status == Cancelled {
-			e.cutOff = e.LeaveCutOff && st.Kind == updplan.KindRun && !st.OnWorkstation() && !e.here
 		}
 		status[st.ID] = res.Status
 		rep.Results = append(rep.Results, res)
@@ -663,17 +663,13 @@ func (e Executor) noteOutcome(w LineWriter, host string, res Result) {
 	}
 	switch res.Status {
 	case Skipped, Failed:
-		e.warn(w, host, line)
+		if em, ok := e.IO.(stderrEmitter); ok && em.emitStderr(host, line) {
+			return
+		}
+		w.Line(StderrMark + line)
 	case DepFailed:
 		w.Line(line)
 	}
-}
-
-func (e Executor) warn(w LineWriter, host, line string) {
-	if em, ok := e.IO.(stderrEmitter); ok && em.emitStderr(host, line) {
-		return
-	}
-	w.Line(StderrMark + line)
 }
 
 // firstStopBlocker returns the id of the first need whose own status is not
@@ -810,10 +806,6 @@ func (e Executor) fireDueRestores(w LineWriter, host string, p updplan.Plan, pen
 		repo := p.Repos[name]
 		if e.restoreDisabled(repo) {
 			e.noteRestoreDisabled(rep, stepID, pi)
-		} else if e.cutOff {
-			if pi.armed {
-				e.warn(w, host, e.leftAsIs(host, repo, pi))
-			}
 		} else {
 			rres := e.runRestore(w, host, repo, pi)
 			rep.Results = append(rep.Results, rres)
@@ -821,15 +813,6 @@ func (e Executor) fireDueRestores(w LineWriter, host string, p updplan.Plan, pen
 		}
 		delete(pending, name)
 	}
-}
-
-// leftAsIs tells the operator how to put a repo back by hand.
-func (e Executor) leftAsIs(host string, repo updplan.Repo, pi *restoreInfo) string {
-	line := fmt.Sprintf("fleet: %s: left %s as it is, because the script that was cut off may still be using it. Once it has ended, run there: git checkout %s", host, repo.Path, pi.orig)
-	if pi.sha != "" {
-		line += " && git stash apply " + pi.sha
-	}
-	return line
 }
 
 // runRestore runs the synthesized "<repo>.restore" step under its FIXED
@@ -851,9 +834,8 @@ func (e Executor) runRestore(w LineWriter, host string, repo updplan.Repo, pi *r
 		On:       []updplan.RetryOn{updplan.RetryOnTransport},
 		Backoff:  updplan.Default().Defaults.Retry.Backoff,
 	}
-	res := e.runWithRetry(w, id, updplan.KindSync, false, fixed, 5*time.Minute, false,
+	return e.runWithRetry(w, id, updplan.KindSync, false, fixed, 5*time.Minute, false,
 		updplan.Expect{Exit: []int{0}}, call)
-	return res
 }
 
 // LabeledScript is one script Executor.RunHost might send for a step,

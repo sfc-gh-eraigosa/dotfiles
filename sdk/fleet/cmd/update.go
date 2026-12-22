@@ -77,15 +77,15 @@ func buildExecutor(r runner.Runner, out updexec.Output, local updplan.Local, pla
 		io.Stdin = func(st updplan.Step) string { return inputStdin(plan, st, host, vals) }
 	}
 	return updexec.Executor{
-		IO:          io,
-		Out:         out,
-		Transport:   transportOf(r),
-		Local:       local,
-		NoRestore:   flagUpdateNoRestore,
-		LeaveCutOff: true,
-		Reset:       flagUpdateReset,
-		NoRetry:     flagUpdateNoRetry,
-		Timeout:     flagUpdateTimeout,
+		IO:           io,
+		Out:          out,
+		Transport:    transportOf(r),
+		Local:        local,
+		NoRestore:    flagUpdateNoRestore,
+		StopOnCancel: true,
+		Reset:        flagUpdateReset,
+		NoRetry:      flagUpdateNoRetry,
+		Timeout:      flagUpdateTimeout,
 	}
 }
 
@@ -186,12 +186,12 @@ func runUpdateWith(out io.Writer, hosts []string, r runner.Runner, capture updex
 	ctx, stop := cancelOnSignal(context.Background())
 	defer stop()
 	for _, host := range hosts {
-		if ctx.Err() != nil {
-			capture = updexec.Discard{} // never contacted: an empty log would hide its last real one
-		}
 		vias = append(vias, transportOf(r)(host))
 		ex := buildExecutor(r, capture, local, plan, host, vals)
 		reports = append(reports, ex.RunHostCtx(ctx, host, plan))
+		if ctx.Err() != nil {
+			return dieOf(ctx)
+		}
 	}
 
 	if flagJSON {
@@ -212,33 +212,41 @@ func runUpdateWith(out io.Writer, hosts []string, r runner.Runner, capture updex
 	return exitErrorForReports(reports)
 }
 
-// cancelOnSignal cancels the update on Ctrl-C, SIGTERM or a closed terminal: the
-// step in flight is cut off and restores still run. A step on this machine is stopped
-// (it is detached, and would never see the signal); on a remote host only the ssh
-// ends, so its restores are skipped (LeaveCutOff). A second Ctrl-C or SIGTERM ends fleet at once; a second hangup does not, as a closing terminal sends several.
+// cancelOnSignal stops the step in flight on Ctrl-C, SIGTERM or a closed terminal,
+// so that dieOf can then end fleet as the signal would have. Only a step on this
+// machine needs it: it is detached and would never see the signal. A remote host is
+// left as it always was, with no restore: its script may still be running.
 func cancelOnSignal(parent context.Context) (context.Context, func()) {
-	ctx, cancel := context.WithCancel(parent)
+	ctx, cancel := context.WithCancelCause(parent)
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, stopSignals()...)
 	go func() {
 		for s := range sigs {
-			if ctx.Err() != nil && s != syscall.SIGHUP {
-				os.Exit(130)
-			}
-			first := ctx.Err() == nil
-			// `| tee` gets the same Ctrl-C: writing to it must not kill fleet now.
-			signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
-			cancel()
-			if first {
-				fmt.Fprintln(os.Stderr, "fleet: stopping. A script already running on a remote host may carry on: check it before you update that host again")
-			}
+			cancel(bySignal{s}) // the first one counts
 		}
 	}()
 	return ctx, func() {
 		signal.Stop(sigs)
 		close(sigs)
-		cancel()
+		cancel(nil)
 	}
+}
+
+type bySignal struct{ os.Signal }
+
+func (s bySignal) Error() string { return "stopped: " + s.String() }
+
+// dieOf ends fleet by the signal that cancelled ctx, so a shell loop around fleet
+// stops too.
+var dieOf = func(ctx context.Context) error {
+	err := context.Cause(ctx)
+	if s, ok := err.(bySignal); ok {
+		signal.Reset(s.Signal)
+		if p, perr := os.FindProcess(os.Getpid()); perr == nil && p.Signal(s.Signal) == nil {
+			time.Sleep(time.Second) // it arrives on its own time
+		}
+	}
+	return err
 }
 
 // stopSignals are the signals that cancel an update. One this process was started
