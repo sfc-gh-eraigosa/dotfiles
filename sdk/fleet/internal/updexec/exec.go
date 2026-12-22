@@ -576,6 +576,9 @@ func (e Executor) RunHostCtx(ctx context.Context, host string, p updplan.Plan) H
 	pending := map[string]*restoreInfo{}
 
 	for _, st := range p.Order() {
+		if ctx.Err() != nil && e.StopOnCancel {
+			break
+		}
 		if ctx.Err() != nil {
 			res := Result{Step: st.ID, Kind: st.Kind, Status: Cancelled, Reason: "cancelled"}
 			status[st.ID] = res.Status
@@ -594,8 +597,7 @@ func (e Executor) RunHostCtx(ctx context.Context, host string, p updplan.Plan) H
 
 		res := e.runStepWithRetry(w, host, st, p)
 		if ctx.Err() != nil && e.StopOnCancel {
-			w.Close("cancelled")
-			return rep
+			break
 		}
 		if res.Status == Failed && ctx.Err() != nil {
 			// A step that failed because the cancel killed it (an
@@ -615,7 +617,7 @@ func (e Executor) RunHostCtx(ctx context.Context, host string, p updplan.Plan) H
 	// Key the footer off the report, not ctx: a cancel that lands after the
 	// last step finished stopped nothing, and the capture must agree with
 	// the row (HostReport.Cancelled is what the TUI renders).
-	if rep.Cancelled() {
+	if rep.Cancelled() || ctx.Err() != nil && e.StopOnCancel {
 		w.Close("cancelled")
 		return rep
 	}
@@ -799,6 +801,9 @@ func (e Executor) noteRestoreDisabled(rep *HostReport, stepID string, pi *restor
 // last used the repo instead.
 func (e Executor) fireDueRestores(w LineWriter, host string, p updplan.Plan, pending map[string]*restoreInfo, stepID string, rep *HostReport) {
 	for name, pi := range pending {
+		if e.StopOnCancel && e.ctx().Err() != nil {
+			return
+		}
 		last, ok := p.LastStepUsing(name, e.here)
 		if !ok || last != stepID {
 			continue
@@ -819,7 +824,9 @@ func (e Executor) fireDueRestores(w LineWriter, host string, p updplan.Plan, pen
 // retry policy (3 attempts, retried only on a transport failure, 5m
 // per-attempt timeout) — never affected by Executor.NoRetry or Timeout.
 func (e Executor) runRestore(w LineWriter, host string, repo updplan.Repo, pi *restoreInfo) Result {
-	e.runCtx = context.WithoutCancel(e.ctx()) // cleanup outlives a cancel (see RunHostCtx)
+	if !e.StopOnCancel {
+		e.runCtx = context.WithoutCancel(e.ctx()) // cleanup outlives a cancel (see RunHostCtx)
+	}
 	id := repo.Name + ".restore"
 	call := func(ctx context.Context) (string, error) {
 		script, err := RestoreScript(repo, pi.orig, pi.sha)

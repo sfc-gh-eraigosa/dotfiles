@@ -163,3 +163,27 @@ func TestStopOnCancelSendsNothingMore(t *testing.T) {
 		t.Fatalf("the script may still be using the clone: %+v", rr)
 	}
 }
+
+func TestStopOnCancelReachesARestore(t *testing.T) {
+	io := newFakeIO().
+		on("git rev-parse --git-dir", "state=dirty branch=main", nil).
+		on("orig=$(git symbolic-ref", "fleet: orig=main\nfleet: carried stash=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa from=main", nil).
+		on("./build.sh", "", nil).
+		blockOn(restoreFailedMarker)
+	p := updplan.Plan{
+		Repos: map[string]updplan.Repo{"dotfiles": syncRepo("dotfiles", updplan.LocalCarry)},
+		Steps: []updplan.Step{
+			syncStep("dotfiles.sync", "dotfiles"),
+			runStep("dotfiles.build", "dotfiles", "./build.sh", "dotfiles.sync"),
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := runHostAsync(Executor{IO: io, StopOnCancel: true}, ctx, "alpha", p)
+	waitForCall(t, io, restoreFailedMarker)
+	cancel()
+	rep := awaitReport(t, done)
+
+	if rr, _ := resultFor(rep, "dotfiles.restore"); rr.Status == OK || rr.Attempts > 1 {
+		t.Fatalf("the restore outlived the cancel: %+v", rr)
+	}
+}
