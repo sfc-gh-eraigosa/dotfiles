@@ -597,7 +597,7 @@ Step kinds:
   for different hosts in one fleet take turns. Nothing else is locked: updating your own machine,
   or a second fleet, can change that checkout meanwhile, so keep the step safe to run beside one.
   Under WSL fleet can't tell which host is your machine: updating it puts a carried branch back
-  before a later workstation step. Closing `fleet tui`'s terminal leaves a running step to finish. Lines it writes to stderr starting `WARNING:` show as
+  before a later workstation step. Closing `fleet tui`'s terminal leaves a running step to finish, and quitting it at once (a third `q`) can too. Lines it writes to stderr starting `WARNING:` show as
   warnings, in the report too, so a check that should not stop the update prints one and exits 0. An older
   fleet refuses a plan with this key: update fleet on every workstation first.
 - **`gh-auth`** — `gh auth status` in batch; only if that fails, `gh auth login --web`

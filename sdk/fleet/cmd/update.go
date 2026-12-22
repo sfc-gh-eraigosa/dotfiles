@@ -223,6 +223,9 @@ func cancelOnSignal(parent context.Context) (context.Context, func()) {
 	go func() {
 		for s := range sigs {
 			cancel(bySignal{s}) // the first one counts
+			if s != syscall.SIGHUP {
+				signal.Reset(os.Interrupt, syscall.SIGTERM) // a second one ends fleet at once
+			}
 		}
 	}()
 	return ctx, func() {

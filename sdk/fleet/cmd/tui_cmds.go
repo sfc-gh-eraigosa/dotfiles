@@ -336,7 +336,7 @@ func bgDoneErr(rep updexec.HostReport) error {
 			case rcSudoFixupInert:
 				return fmt.Errorf("%w: %w: %w", errSudoNotInherited, errSudoFixupInert, rep.Err())
 			}
-			if here && explainExitCode(r.Exit) != "" { // say what stopped the host, not the preflight
+			if here && r.Status == updexec.Failed { // say what stopped the host, not the preflight
 				return fmt.Errorf("step %s: %s", r.Step, r.Reason)
 			}
 			break

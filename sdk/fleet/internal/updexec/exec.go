@@ -453,8 +453,9 @@ type Executor struct {
 
 	NoRestore, Reset, NoRetry bool
 
-	// StopOnCancel returns as soon as a cancel has ended the step in flight, with no
-	// restores: the caller is about to die of a signal.
+	// StopOnCancel returns as soon as a cancel has ended the step in flight and starts
+	// no restore: the caller is about to die of a signal. One already running on this
+	// machine finishes.
 	StopOnCancel bool
 	Timeout      time.Duration // >0 overrides every batch step (--timeout)
 
@@ -824,7 +825,7 @@ func (e Executor) fireDueRestores(w LineWriter, host string, p updplan.Plan, pen
 // retry policy (3 attempts, retried only on a transport failure, 5m
 // per-attempt timeout) — never affected by Executor.NoRetry or Timeout.
 func (e Executor) runRestore(w LineWriter, host string, repo updplan.Repo, pi *restoreInfo) Result {
-	if !e.StopOnCancel {
+	if !e.StopOnCancel || e.here { // half a checkout here is worse than a short wait
 		e.runCtx = context.WithoutCancel(e.ctx()) // cleanup outlives a cancel (see RunHostCtx)
 	}
 	id := repo.Name + ".restore"

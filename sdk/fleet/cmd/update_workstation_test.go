@@ -130,3 +130,13 @@ func TestAFailedWorkstationStepDoesNotHideAWrongSudoPassword(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestAFailedWorkstationStepDoesNotHideAFailedInstall(t *testing.T) {
+	err := bgDoneErr(updexec.HostReport{Host: "pi", Results: []updexec.Result{
+		{Step: "pre", Status: updexec.Failed, Exit: 1, Reason: "exit status 1", OnWorkstation: true},
+		{Step: "install", Status: updexec.Failed, Exit: 1, Reason: "exit status 1"},
+	}})
+	if got := explainExit(err); !strings.Contains(got, "install") || strings.Contains(got, "this machine") {
+		t.Fatal(got)
+	}
+}

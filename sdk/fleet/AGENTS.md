@@ -203,7 +203,7 @@ I/O are all injected), so the decision surface is unit-tested without opening a 
   references the repo even when that step failed, and immediately when the sync itself failed
   after switching or stashing; it has its own fixed policy (3 attempts, transport only, 5m)
   that `--no-retry`/`--timeout` do not touch; a retried sync keeps the FIRST `orig=` note
-  (the successful attempt starts from the target branch, not the operator's). Pinned by
+  (the successful attempt starts from the target branch, not the operator's). A Ctrl-C of `fleet update` starts none (`StopOnCancel`): the remote script may still be running. Pinned by
   `TestRestoreRunsEvenWhenAnIntermediateStepFailed`,
   `TestRestoreRunsImmediatelyWhenSyncFailsAfterStash`,
   `TestCarryRestoreRunsAfterTheLastStepUsingTheRepo`, `TestRestoreStepHasFixedRetryPolicy`,
