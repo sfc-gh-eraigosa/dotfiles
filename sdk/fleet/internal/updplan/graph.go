@@ -83,12 +83,13 @@ func (p Plan) Dependents(id string) []string {
 
 // LastStepUsing returns the id of the last step in Order() whose Repo ==
 // repo (a sync or run step targeting that repo), used to place the
-// synthesized restore step.
-func (p Plan) LastStepUsing(repo string) (string, bool) {
+// synthesized restore step. A workstation step uses the workstation's clone, so
+// it counts only when the host being updated is the workstation (sameMachine).
+func (p Plan) LastStepUsing(repo string, sameMachine bool) (string, bool) {
 	last := ""
 	found := false
 	for _, st := range p.Order() {
-		if st.Repo == repo {
+		if st.Repo == repo && (sameMachine || !st.OnWorkstation()) {
 			last = st.ID
 			found = true
 		}
@@ -116,7 +117,7 @@ func (p Plan) Entry() (Entry, bool) {
 	var last, lastBase *Step
 	runs := 0
 	for _, st := range p.Order() {
-		if st.Kind != KindRun {
+		if st.Kind != KindRun || st.OnWorkstation() {
 			continue
 		}
 		st := st

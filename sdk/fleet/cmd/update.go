@@ -1,10 +1,13 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/fleet/internal/featflag"
@@ -74,14 +77,15 @@ func buildExecutor(r runner.Runner, out updexec.Output, local updplan.Local, pla
 		io.Stdin = func(st updplan.Step) string { return inputStdin(plan, st, host, vals) }
 	}
 	return updexec.Executor{
-		IO:        io,
-		Out:       out,
-		Transport: transportOf(r),
-		Local:     local,
-		NoRestore: flagUpdateNoRestore,
-		Reset:     flagUpdateReset,
-		NoRetry:   flagUpdateNoRetry,
-		Timeout:   flagUpdateTimeout,
+		IO:           io,
+		Out:          out,
+		Transport:    transportOf(r),
+		Local:        local,
+		NoRestore:    flagUpdateNoRestore,
+		StopOnCancel: true,
+		Reset:        flagUpdateReset,
+		NoRetry:      flagUpdateNoRetry,
+		Timeout:      flagUpdateTimeout,
 	}
 }
 
@@ -179,10 +183,15 @@ func runUpdateWith(out io.Writer, hosts []string, r runner.Runner, capture updex
 	// the verdict, so the executor's own header sees the same answer): the
 	// credential hint applies to a host that went over ssh.
 	vias := make([]string, 0, len(hosts))
+	ctx, stop := cancelOnSignal(context.Background())
+	defer stop()
 	for _, host := range hosts {
 		vias = append(vias, transportOf(r)(host))
 		ex := buildExecutor(r, capture, local, plan, host, vals)
-		reports = append(reports, ex.RunHost(host, plan))
+		reports = append(reports, ex.RunHostCtx(ctx, host, plan))
+		if ctx.Err() != nil {
+			return dieOf(ctx)
+		}
 	}
 
 	if flagJSON {
@@ -201,6 +210,58 @@ func runUpdateWith(out io.Writer, hosts []string, r runner.Runner, capture updex
 	// never a host failure) used to be returned as-is, so `fleet update
 	// --json` exited 0 even when every host failed.
 	return exitErrorForReports(reports)
+}
+
+// cancelOnSignal stops the step in flight on Ctrl-C, SIGTERM or a closed terminal,
+// so that dieOf can then end fleet as the signal would have. Only a step on this
+// machine needs it: it is detached and would never see the signal. A remote host is
+// left as it always was, with no restore: its script may still be running.
+func cancelOnSignal(parent context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancelCause(parent)
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, stopSignals()...)
+	go func() {
+		for s := range sigs {
+			cancel(bySignal{s}) // the first one counts
+			if s != syscall.SIGHUP {
+				signal.Reset(os.Interrupt, syscall.SIGTERM) // a second one ends fleet at once
+			}
+		}
+	}()
+	return ctx, func() {
+		signal.Stop(sigs)
+		close(sigs)
+		cancel(nil)
+	}
+}
+
+type bySignal struct{ os.Signal }
+
+func (s bySignal) Error() string { return "stopped: " + s.String() }
+
+// dieOf ends fleet by the signal that cancelled ctx, so a shell loop around fleet
+// stops too.
+var dieOf = func(ctx context.Context) error {
+	err := context.Cause(ctx)
+	if s, ok := err.(bySignal); ok {
+		signal.Reset(s.Signal)
+		if p, perr := os.FindProcess(os.Getpid()); perr == nil && p.Signal(s.Signal) == nil {
+			time.Sleep(time.Second) // it arrives on its own time
+		}
+	}
+	return err
+}
+
+// stopSignals are the signals that cancel an update. One this process was started
+// ignoring stays ignored (nohup, a script's background job): Notify would undo it.
+func stopSignals() []os.Signal {
+	sigs := []os.Signal{syscall.SIGTERM}
+	for _, s := range []os.Signal{os.Interrupt, syscall.SIGHUP} {
+		if !signal.Ignored(s) {
+			sigs = append(sigs, s)
+		}
+	}
+	return sigs
 }
 
 var updateCmd = &cobra.Command{

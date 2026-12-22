@@ -128,6 +128,15 @@ I/O are all injected), so the decision surface is unit-tested without opening a 
   `TestGhAuthSkipsLoginWhenStatusPasses`, `TestGhAuthNeverCarriesAToken`,
   `TestGhAuthNeverUsesStdin`, `TestGhAuthReports127AsNotInstalled`,
   `TestGhAuthLoginIsNeverRetriedButCheckIs`, `TestGhAuthWithoutATerminalFailsCleanly`.
+- **A workstation step never reaches the host, and the host's secrets never reach it.**
+  `runs_on: workstation` goes through `runner.Exec.OnWorkstation`; a runner without it fails
+  the step. No sudo preamble, inputs or stdin; it does inherit fleet's own
+  environment. One runs at a time per fleet process
+  (`workstationTurn`), each attempt waiting outside its timeout. Deliberately no cross-process
+  lock and no turn for the workstation's own update: both were tried and cost more failure
+  modes (nested fleets, restores, inherited markers) than they closed. Pinned by
+  `TestWorkstationStepRunsHereWithTheHostsName`, `TestWorkstationStepNeverGoesToTheHost`,
+  `TestWorkstationStepIsNotAHostStep`.
 - **`run:` is verbatim — the plan file is executable config.** A run step is `cd <path> &&
   <run>` with the operator's text unquoted and unfiltered; the guards are elsewhere: the file
   must be owned by the current uid and not group/world-writable or `loadPlan` refuses it, and
@@ -194,7 +203,7 @@ I/O are all injected), so the decision surface is unit-tested without opening a 
   references the repo even when that step failed, and immediately when the sync itself failed
   after switching or stashing; it has its own fixed policy (3 attempts, transport only, 5m)
   that `--no-retry`/`--timeout` do not touch; a retried sync keeps the FIRST `orig=` note
-  (the successful attempt starts from the target branch, not the operator's). Pinned by
+  (the successful attempt starts from the target branch, not the operator's). A Ctrl-C of `fleet update` starts none (`StopOnCancel`): the remote script may still be running. Pinned by
   `TestRestoreRunsEvenWhenAnIntermediateStepFailed`,
   `TestRestoreRunsImmediatelyWhenSyncFailsAfterStash`,
   `TestCarryRestoreRunsAfterTheLastStepUsingTheRepo`, `TestRestoreStepHasFixedRetryPolicy`,

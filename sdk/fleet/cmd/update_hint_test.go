@@ -41,6 +41,11 @@ func TestCredentialHintOnlyForAFailedStepWithNoCredentialOverSSH(t *testing.T) {
 	if credentialHint(failed, "", noPassword) == "" {
 		t.Error("git's Password form is the same missing credential")
 	}
+	here := failed
+	here.Results = []updexec.Result{{Step: "repo.sync", Status: updexec.Failed, OnWorkstation: true}}
+	if credentialHint(here, "", noUser) != "" {
+		t.Error("a workstation step did not go through ssh: no hint")
+	}
 	if credentialHint(failed, "local", noUser) != "" {
 		t.Error("a host run locally did not go through ssh: no hint")
 	}

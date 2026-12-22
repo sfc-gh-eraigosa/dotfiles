@@ -182,6 +182,8 @@ type Exec struct {
 	// relay (RunVia) and bridge lanes never consult it: both exist to cross
 	// a network.
 	Local func(host string) bool
+	// workstation: every command runs here (OnWorkstation).
+	workstation bool
 }
 
 // scanTrustArgs is the probe-only policy described on Exec.

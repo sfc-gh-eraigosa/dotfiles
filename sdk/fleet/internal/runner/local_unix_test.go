@@ -244,3 +244,48 @@ func TestLocalIsOptInAndCanBeSwitchedOff(t *testing.T) {
 		t.Fatalf("with %s set the local host goes over ssh; got %d ssh invocation(s)", noLocalEnv, *ssh)
 	}
 }
+
+// A stopped step gets to clean up, and one that will not stop is killed anyway.
+func TestAStoppedStepIsAskedFirst(t *testing.T) {
+	for name, script := range map[string]string{
+		"cleans up":  "trap 'rm lock; exit 1' TERM; touch lock; sleep 30 & wait",
+		"ignores it": "trap '' TERM; touch stubborn; sleep 30; touch late",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			c := exec.CommandContext(ctx, "/bin/sh", "-c", script)
+			c.Dir = dir
+			detach(c)
+			if err := c.Start(); err != nil {
+				t.Fatal(err)
+			}
+			for range 200 {
+				if e, _ := os.ReadDir(dir); len(e) > 0 {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			start := time.Now()
+			cancel()
+			if c.Wait() == nil {
+				t.Error("a stopped step succeeded")
+			}
+			if took := time.Since(start); took > stopGrace+5*time.Second {
+				t.Errorf("took %s", took)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "lock")); err == nil {
+				t.Error("killed before it could remove its lock")
+			}
+			gone := false // a killed child is a zombie until init collects it
+			for end := time.Now().Add(3 * time.Second); !gone && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+				gone = syscall.Kill(-c.Process.Pid, 0) == syscall.ESRCH
+			}
+			if !gone {
+				t.Error("something is still running")
+			}
+		})
+	}
+}

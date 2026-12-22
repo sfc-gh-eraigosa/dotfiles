@@ -165,3 +165,16 @@ func TestReportShowsAttemptForARestoreStep(t *testing.T) {
 		t.Fatalf("restore step report missing %q:\n%s", "attempt 2/3", buf.String())
 	}
 }
+
+// The CLI prints the report only; a workstation step's warning says what to do
+// about the failure under it, so it must be there and not just in the log.
+func TestReportShowsAWorkstationStepsWarnings(t *testing.T) {
+	var buf strings.Builder
+	printHostReport(&buf, updplan.Plan{}, updexec.HostReport{Host: "pi", Results: []updexec.Result{
+		{Step: "pre", Status: updexec.OK, Warnings: []string{"it is locked", "run: make unlock"}},
+		{Step: "pull", Status: updexec.Failed, Exit: 128},
+	}})
+	if want := "WARNING: it is locked\n    WARNING: run: make unlock\nFAIL  pull"; !strings.Contains(buf.String(), want) {
+		t.Fatalf("report:\n%s", buf.String())
+	}
+}

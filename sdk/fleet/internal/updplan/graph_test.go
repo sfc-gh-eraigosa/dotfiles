@@ -99,7 +99,7 @@ update:
 		t.Fatalf("Parse() error: %v", err)
 	}
 
-	got, ok := p.LastStepUsing("r")
+	got, ok := p.LastStepUsing("r", false)
 	if !ok {
 		t.Fatal("LastStepUsing(r) not found")
 	}

@@ -77,7 +77,7 @@ func printHostReport(w io.Writer, p updplan.Plan, rep updexec.HostReport) {
 		// A fleet-defined exit code is explained in words, the same words the
 		// TUI row uses: "exit status 94" in a log read an hour later says
 		// nothing, and the Notes that would have explained it lose to Reason.
-		if why := explainExitCode(res.Exit); why != "" && !strings.Contains(note, why) {
+		if why := explainExitCode(res.Exit); why != "" && !res.OnWorkstation && !strings.Contains(note, why) {
 			if note == "" {
 				note = why
 			} else {
@@ -88,6 +88,9 @@ func printHostReport(w io.Writer, p updplan.Plan, rep updexec.HostReport) {
 			parts = append(parts, note)
 		}
 		fmt.Fprintln(w, strings.Join(parts, "  "))
+		for _, l := range res.Warnings {
+			fmt.Fprintf(w, "    WARNING: %s\n", l)
+		}
 	}
 	if rep.Output != "" {
 		fmt.Fprintf(w, "log: %s\n", rep.Output)
@@ -181,7 +184,7 @@ func credentialHint(rep updexec.HostReport, via string, readLog func(string) ([]
 	}
 	step := ""
 	for _, r := range rep.Results {
-		if r.Status == updexec.Failed {
+		if r.Status == updexec.Failed && !r.OnWorkstation { // that one ran here, not over ssh
 			step = r.Step
 			break
 		}
