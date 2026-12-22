@@ -462,7 +462,7 @@ When a host fails over ssh with `could not read Username for
 'https://github.com'`, `fleet update` prints a hint: if that host is the machine
 you are on, fleet did not recognise it (compare `ssh -G <alias>`'s hostname with
 `hostname` and `scutil --get LocalHostName`), and the macOS keychain holding gh's
-token is locked over ssh; otherwise the host needs `gh auth setup-git`. `FLEET_NO_LOCAL=1` sends every host over ssh again. The dashboard's `s` shell
+token is locked over ssh; otherwise the host needs a git credential helper (`gh auth setup-git` for GitHub). `FLEET_NO_LOCAL=1` sends every host over ssh again. The dashboard's `s` shell
 and provider handoffs still open an ssh session to the row, this machine
 included.
 
