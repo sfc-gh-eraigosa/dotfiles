@@ -158,3 +158,67 @@ func printJSONReport(w io.Writer, p updplan.Plan, reports []updexec.HostReport) 
 	_, err = fmt.Fprintln(w, string(b))
 	return err
 }
+
+// noCredentialsMarks are what git prints when an HTTPS remote wants a
+// credential, nothing offers one, and there is no terminal to ask on: the
+// first form for a bare URL, the second when the URL already names the user.
+var noCredentialsMarks = []string{
+	"could not read Username for 'https://",
+	"could not read Password for 'https://",
+}
+
+// credentialHint explains a host whose failed step was git finding no HTTPS
+// credential, when the host ran over ssh (via is "", transportOf's ssh case,
+// taken before the run). One cause hides behind it: the host IS this machine
+// and ran over ssh to itself, where the macOS keychain holding gh's token is
+// locked, while `gh auth status` passes in the operator's own shell (#506).
+// Only the failed step's own section of the capture is read, so a credential
+// error a step shrugged off does not explain a later, different failure.
+// readLog reads the capture; no capture means no hint.
+func credentialHint(rep updexec.HostReport, via string, readLog func(string) ([]byte, error)) string {
+	if via != "" || rep.Output == "" || readLog == nil {
+		return ""
+	}
+	step := ""
+	for _, r := range rep.Results {
+		if r.Status == updexec.Failed {
+			step = r.Step
+			break
+		}
+	}
+	if step == "" {
+		return ""
+	}
+	b, err := readLog(rep.Output)
+	if err != nil || !hasNoCredentialsMark(stepSection(string(b), step)) {
+		return ""
+	}
+	h := rep.Host
+	return fmt.Sprintf("hint: git on %s found no HTTPS credential (step %s ran over ssh).\n"+
+		"  if %s is the machine you are on, it ran over ssh to itself, where the macOS keychain holding gh's token is locked:\n"+
+		"    compare `ssh -G %s | grep ^hostname` with `hostname` (and on a Mac `scutil --get LocalHostName`); make the ssh HostName one of them\n"+
+		"  otherwise give git a credential helper on %s (for GitHub: `gh auth setup-git` there)\n", h, step, h, h, h)
+}
+
+// stepSection is the part of a capture between step's `=== step <id> (` banner
+// and the next banner, or "" when the capture has no banner for it.
+func stepSection(capture, step string) string {
+	start := strings.Index(capture, "=== step "+step+" (")
+	if start < 0 {
+		return ""
+	}
+	rest := capture[start+len("=== step "):]
+	if end := strings.Index(rest, "=== step "); end >= 0 {
+		rest = rest[:end]
+	}
+	return rest
+}
+
+func hasNoCredentialsMark(s string) bool {
+	for _, m := range noCredentialsMarks {
+		if strings.Contains(s, m) {
+			return true
+		}
+	}
+	return false
+}

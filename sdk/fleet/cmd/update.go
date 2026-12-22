@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -174,7 +175,12 @@ func runUpdateWith(out io.Writer, hosts []string, r runner.Runner, capture updex
 	// state (Open is keyed by the host/header arguments it is called with
 	// each time), so reconstructing it per host was pure churn.
 	reports := make([]updexec.HostReport, 0, len(hosts))
+	// How each host was reached, taken as it is run (the local matcher caches
+	// the verdict, so the executor's own header sees the same answer): the
+	// credential hint applies to a host that went over ssh.
+	vias := make([]string, 0, len(hosts))
 	for _, host := range hosts {
+		vias = append(vias, transportOf(r)(host))
 		ex := buildExecutor(r, capture, local, plan, host, vals)
 		reports = append(reports, ex.RunHost(host, plan))
 	}
@@ -185,8 +191,9 @@ func runUpdateWith(out io.Writer, hosts []string, r runner.Runner, capture updex
 		}
 	} else {
 		fmt.Fprintf(out, "plan: %s\n", plan.Source)
-		for _, rep := range reports {
+		for i, rep := range reports {
 			printHostReport(out, plan, rep)
+			fmt.Fprint(out, credentialHint(rep, vias[i], os.ReadFile))
 		}
 	}
 	// The exit code must always reflect the reports, JSON or not — printing
