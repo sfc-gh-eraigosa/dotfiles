@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
@@ -26,19 +27,32 @@ func detach(c *exec.Cmd) {
 	c.Cancel = func() error { return killGroup(c) }
 }
 
-// killGroup kills c and everything it started. Killing only the wrapper
+// killGroup ends c and everything it started: asked first, killed after stopGrace.
+// Ending only the wrapper
 // shell would leave an install running in a clone the executor is about to
 // restore, and let a retry start a second copy beside it.
 func killGroup(c *exec.Cmd) error {
 	if c.Process == nil {
 		return nil
 	}
-	err := syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
-	if errors.Is(err, syscall.ESRCH) {
+	group := -c.Process.Pid
+	if err := syscall.Kill(group, syscall.SIGTERM); errors.Is(err, syscall.ESRCH) {
 		return os.ErrProcessDone
 	}
-	return err
+	for end := time.Now().Add(stopGrace); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if errors.Is(syscall.Kill(group, 0), syscall.ESRCH) {
+			return nil
+		}
+	}
+	if err := syscall.Kill(group, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	return nil
 }
+
+// stopGrace is how long a stopped step has to clean up: git its lock files, a
+// package manager its database.
+const stopGrace = 5 * time.Second
 
 // foreground hands the terminal to a local interactive command the way a
 // shell hands it to a job: the child gets its own process group and that
