@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -187,6 +188,7 @@ func runUpdateWith(out io.Writer, hosts []string, r runner.Runner, capture updex
 		fmt.Fprintf(out, "plan: %s\n", plan.Source)
 		for _, rep := range reports {
 			printHostReport(out, plan, rep)
+			fmt.Fprint(out, credentialHint(rep, transportOf(r)(rep.Host), os.ReadFile))
 		}
 	}
 	// The exit code must always reflect the reports, JSON or not — printing

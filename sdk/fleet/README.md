@@ -458,7 +458,11 @@ is 22; and there is no `ProxyJump` or `ProxyCommand`. Anything else stays on
 ssh, and so does everything under WSL. A batch step still has no terminal, an interactive step
 still owns it (Ctrl-C stops the step, not `fleet`), and a timeout kills the
 whole step. The capture header of such a run carries `via=local`.
-`FLEET_NO_LOCAL=1` sends every host over ssh again. The dashboard's `s` shell
+When a host fails over ssh with `could not read Username for
+'https://github.com'`, `fleet update` prints a hint: if that host is the machine
+you are on, fleet did not recognise it (compare `ssh -G <alias>`'s hostname with
+`hostname` and `scutil --get LocalHostName`), and the macOS keychain holding gh's
+token is locked over ssh; otherwise the host needs `gh auth setup-git`. `FLEET_NO_LOCAL=1` sends every host over ssh again. The dashboard's `s` shell
 and provider handoffs still open an ssh session to the row, this machine
 included.
 

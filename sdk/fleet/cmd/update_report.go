@@ -158,3 +158,28 @@ func printJSONReport(w io.Writer, p updplan.Plan, reports []updexec.HostReport) 
 	_, err = fmt.Fprintln(w, string(b))
 	return err
 }
+
+// noCredentialsMark is what git prints when an HTTPS fetch has no credential
+// to offer and no terminal to ask on.
+const noCredentialsMark = "could not read Username for 'https://"
+
+// credentialHint explains a failed host whose git had no GitHub credentials,
+// when the steps went over ssh (via is "" — transportOf's ssh case). One
+// common cause hides behind it: the host IS this machine, fleet did not
+// recognise it as local, and over ssh the macOS keychain that holds gh's token
+// is locked, while `gh auth status` passes in the operator's own shell (#506).
+// readLog reads the run's capture; no capture means no hint.
+func credentialHint(rep updexec.HostReport, via string, readLog func(string) ([]byte, error)) string {
+	if via != "" || !rep.Failed() || rep.Output == "" || readLog == nil {
+		return ""
+	}
+	b, err := readLog(rep.Output)
+	if err != nil || !strings.Contains(string(b), noCredentialsMark) {
+		return ""
+	}
+	h := rep.Host
+	return fmt.Sprintf("hint: git on %s had no GitHub credentials over ssh.\n"+
+		"  if %s is the machine you are on, fleet did not see it as local, and over ssh the macOS keychain holding gh's token is locked:\n"+
+		"    compare `ssh -G %s | grep ^hostname` with `hostname` (and on a Mac `scutil --get LocalHostName`); make the ssh HostName one of them\n"+
+		"  otherwise give git a credential on %s: `gh auth setup-git` there\n", h, h, h, h)
+}
