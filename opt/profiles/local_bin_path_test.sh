@@ -19,6 +19,7 @@ for pair in bash:.bashrc zsh:.zshrc; do
 	check "missing" "$sh" "$rc" /h/opt/bin:/usr/bin:/bin /h/opt/bin:/h/.local/bin:/usr/bin:/bin
 	check "after, moved" "$sh" "$rc" /usr/local/bin:/usr/bin:/h/.local/bin:/x /h/.local/bin:/usr/local/bin:/usr/bin:/x
 	check "already first" "$sh" "$rc" /h/.local/bin:/h/opt/bin:/usr/bin /h/.local/bin:/h/opt/bin:/usr/bin
+	check "Nix" "$sh" "$rc" /x:/h/.nix-profile/bin:/usr/bin /x:/h/.local/bin:/h/.nix-profile/bin:/usr/bin
 	check "no system folder" "$sh" "$rc" /a:/b /h/.local/bin:/a:/b
 	check "a space survives" "$sh" "$rc" "/a b:/usr/bin" "/a b:/h/.local/bin:/usr/bin"
 done
