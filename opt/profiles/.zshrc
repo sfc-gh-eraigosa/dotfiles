@@ -331,8 +331,30 @@ fi
 # autoload -Uz compinit
 # compinit
 
-# Created by `pipx` on 2024-04-03 04:50:34
-export PATH=${PATH}:${HOME}/.local/bin
+# ~/.local/bin just ahead of the system and Nix folders, in every shell (.profile does it
+# for login shells only): a tool installed there may wrap or replace a system one.
+# What is already ahead of them, such as ~/opt/bin, stays ahead.
+_local_bin_first() {
+  local rest="$PATH:" out="" dir="" placed=""
+  while [ -n "$rest" ]; do
+    dir="${rest%%:*}"
+    rest="${rest#*:}"
+    case "$dir" in
+      "$HOME/.local/bin")
+        [ -z "$placed" ] && return 0
+        continue
+        ;;
+      "$HOME/.nix-profile/bin"|/nix/var/nix/profiles/default/bin|/usr/local/bin|/usr/bin|/bin)
+        [ -z "$placed" ] && out="$out:$HOME/.local/bin" && placed=1
+        ;;
+    esac
+    out="$out:$dir"
+  done
+  [ -z "$placed" ] && out=":$HOME/.local/bin$out"
+  export PATH="${out#:}"
+}
+_local_bin_first
+unset -f _local_bin_first
 # Load direnv conditionally for performance
 if command -v direnv &> /dev/null; then
   if [[ "$EDITOR_TERMINAL" == "true" ]]; then
@@ -457,17 +479,6 @@ goenv() {
   unset -f go goenv
   [ -f "$HOME/.goenv.sh" ] && source "$HOME/.goenv.sh"
   goenv "$@"
-}
-
-# OpenClaw Lazy Completion
-openclaw() {
-  unset -f openclaw
-  if [ -f "$HOME/.openclaw/completions/openclaw.zsh" ]; then
-    source "$HOME/.openclaw/completions/openclaw.zsh"
-  elif command -v openclaw >/dev/null; then
-    source <(openclaw completion --shell zsh)
-  fi
-  openclaw "$@"
 }
 
 # htop wrapper: graph-filled header, top processes only (gff install.tools.htop-fit)
