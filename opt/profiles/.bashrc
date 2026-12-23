@@ -250,6 +250,31 @@ test -f $HOME/.rbenv/shims/gh && $HOME/.rbenv/shims/gh
 # /usr/local/bin
 export PATH="$PATH:/usr/local/bin"
 
+# ~/.local/bin just ahead of the system folders, in every shell (.profile does it
+# for login shells only): a tool installed there may wrap or replace a system one.
+# What is already ahead of them, such as ~/opt/bin, stays ahead.
+_local_bin_first() {
+  local rest="$PATH:" out="" dir="" placed=""
+  while [ -n "$rest" ]; do
+    dir="${rest%%:*}"
+    rest="${rest#*:}"
+    case "$dir" in
+      "$HOME/.local/bin")
+        [ -z "$placed" ] && return 0
+        continue
+        ;;
+      /usr/local/bin|/usr/bin|/bin)
+        [ -z "$placed" ] && out="$out:$HOME/.local/bin" && placed=1
+        ;;
+    esac
+    out="$out:$dir"
+  done
+  [ -z "$placed" ] && out=":$HOME/.local/bin$out"
+  export PATH="${out#:}"
+}
+_local_bin_first
+unset -f _local_bin_first
+
 # NVM setup with conditional loading for performance
 export NVM_DIR="$HOME/.nvm"
 if [[ "$EDITOR_TERMINAL" == "true" ]]; then
