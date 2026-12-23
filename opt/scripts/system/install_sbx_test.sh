@@ -7,7 +7,8 @@
 #   * $USER is added to the kvm group when /dev/kvm exists and they are not in
 #     it — on every Linux host, supported distro or not — and left alone when
 #     they already are;
-#   * sbx installs only on Ubuntu 24.04/26.04; other distros SKIP with exit 0;
+#   * sbx installs on Ubuntu 24.04/26.04 and Debian 13 (which takes the 24.04
+#     package); other distros SKIP with exit 0;
 #   * a host already on SBX_VERSION is a no-op with no download;
 #   * no password-less sudo and no terminal: skip with a warning, never hang;
 #   * install.sh gates it fail-CLOSED (gff_opt_in, boolDefault false) as a
@@ -75,12 +76,13 @@ make_release() {  # make_release <version> [digest override for the arm64 2404 d
     printf '%s{"name":"zz.sbom.json","digest":"sha256:%s"}]}\n' "${json}" "$(printf 'a%.0s' $(seq 1 64))" \
         > "${API}/repos/docker/sbx-releases/releases/tags/v${1}"
 }
-make_release 0.55.2
-make_release 0.56.0
+make_release 0.57.0
+make_release 0.58.0
 
 printf 'ID=ubuntu\nVERSION_ID="24.04"\n' > "${TMP}/ubuntu2404"
 printf 'ID=ubuntu\nVERSION_ID="22.04"\n' > "${TMP}/ubuntu2204"
 printf 'ID=debian\nVERSION_ID="13"\n' > "${TMP}/debian13"
+printf 'ID=debian\nVERSION_ID="12"\n' > "${TMP}/debian12"
 touch "${TMP}/kvm"
 
 reset_host() {  # reset_host <arch> <groups>
@@ -107,23 +109,31 @@ mv "${REL}" "${REL}.away"; : > "${STATE}/log"
 out="$(run_sbx "${TMP}/ubuntu2404")"; rc=$?
 assert_eq "${rc}" "0" "already-installed exits 0"
 assert_eq "$(wc -l < "${STATE}/log" | tr -d ' ')" "0" "re-run touches neither usermod nor apt-get"
-assert_eq "$(printf '%s' "${out}" | grep -c 'sbx already installed: .*(0.55.2)')" "1" "already-installed is reported"
+assert_eq "$(printf '%s' "${out}" | grep -c 'sbx already installed: .*(0.57.0)')" "1" "already-installed is reported"
 mv "${REL}.away" "${REL}"
 
 # 3. A different pin upgrades.
-out="$(run_sbx "${TMP}/ubuntu2404" SBX_VERSION=0.56.0)"; rc=$?
+out="$(run_sbx "${TMP}/ubuntu2404" SBX_VERSION=0.58.0)"; rc=$?
 assert_eq "${rc}" "0" "version change exits 0"
-assert_eq "$(printf '%s' "${out}" | grep -c 'Updating sbx 0.55.2 -> 0.56.0')" "1" "version change is reported"
+assert_eq "$(printf '%s' "${out}" | grep -c 'Updating sbx 0.57.0 -> 0.58.0')" "1" "version change is reported"
 
 # 4. Unsupported distros: kvm step still runs, sbx is skipped, exit 0.
-for os in debian13 ubuntu2204; do
+for os in debian12 ubuntu2204; do
     reset_host aarch64 "tester"
     out="$(run_sbx "${TMP}/${os}")"; rc=$?
     assert_eq "${rc}" "0" "${os}: exits 0"
     assert_eq "$(grep -c '^usermod -aG kvm tester$' "${STATE}/log")" "1" "${os}: kvm group still added"
     assert_eq "$(grep -c '^apt-get' "${STATE}/log")" "0" "${os}: no package install"
-    assert_eq "$(printf '%s' "${out}" | grep -c 'SKIP sbx: Docker supports Linux sandboxes on Ubuntu 24.04+')" "1" "${os}: SKIP is explained"
+    assert_eq "$(printf '%s' "${out}" | grep -c 'SKIP sbx: no build for this distro')" "1" "${os}: SKIP is explained"
 done
+
+# 4b. Debian 13 (the Pis) takes the Ubuntu 24.04 package, never the 26.04 one,
+#     and says Docker does not list Debian.
+reset_host aarch64 "tester kvm"
+out="$(run_sbx "${TMP}/debian13")"; rc=$?
+assert_eq "${rc}" "0" "debian13: exits 0"
+assert_eq "$(grep -c "apt-get install -y .*/DockerSandboxes-linux-arm64-ubuntu2404.deb" "${STATE}/log")" "1" "debian13: the arm64 24.04 .deb is installed"
+assert_eq "$(printf "%s" "${out}" | grep -c "Docker does not list Debian")" "1" "debian13: says it is not officially supported"
 
 # 5. x86_64 picks the amd64 .deb (gigabyte-class host on 24.04).
 reset_host x86_64 "tester kvm"
@@ -140,7 +150,7 @@ assert_eq "$(grep -c '^usermod' "${STATE}/log")" "0" "no usermod without a KVM d
 assert_eq "$(printf '%s' "${out}" | grep -c 'local sandboxes need KVM')" "1" "missing KVM is warned about"
 
 # 7. Digest mismatch: refused, nothing installed.
-make_release 0.55.2 "sha256:$(printf '0%.0s' $(seq 1 64))"
+make_release 0.57.0 "sha256:$(printf '0%.0s' $(seq 1 64))"
 reset_host aarch64 "tester kvm"
 out="$(run_sbx "${TMP}/ubuntu2404")"; rc=$?
 assert_eq "${rc}" "1" "digest mismatch exits 1"
@@ -148,12 +158,12 @@ assert_eq "$(printf '%s' "${out}" | grep -c 'checksum mismatch')" "1" "mismatch 
 assert_eq "$(grep -c '^apt-get' "${STATE}/log")" "0" "nothing is installed on a mismatch"
 
 # 8. Malformed / missing digest: refused before downloading.
-make_release 0.55.2 "sha256:nothex"
+make_release 0.57.0 "sha256:nothex"
 reset_host aarch64 "tester kvm"
 out="$(run_sbx "${TMP}/ubuntu2404")"; rc=$?
 assert_eq "${rc}" "1" "malformed digest exits 1"
 assert_eq "$(printf '%s' "${out}" | grep -c 'refusing to install an unverified package')" "1" "malformed digest is refused"
-make_release 0.55.2
+make_release 0.57.0
 
 # 9. No password-less sudo and no terminal: warn and skip both root steps.
 reset_host aarch64 "tester"; touch "${STATE}/nosudo"
@@ -164,7 +174,7 @@ assert_eq "$(printf '%s' "${out}" | grep -c 'sudo needs a password')" "2" "both 
 
 # 10. A malformed SBX_VERSION never reaches a URL.
 reset_host aarch64 "tester kvm"
-out="$(run_sbx "${TMP}/ubuntu2404" SBX_VERSION='0.55.2/../../x')"; rc=$?
+out="$(run_sbx "${TMP}/ubuntu2404" SBX_VERSION='0.57.0/../../x')"; rc=$?
 assert_eq "${rc}" "1" "malformed SBX_VERSION exits 1"
 
 # --- wiring --------------------------------------------------------------------

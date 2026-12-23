@@ -573,7 +573,7 @@ fi
 # Docker Sandboxes CLI (`sbx`) plus the kvm group local sandboxes need.
 # Opt-in like glow: gff_opt_in, so an unset flag or a missing gff export means
 # skip. Adds $USER to the kvm group on any Linux host with /dev/kvm; installs
-# the SHA-256-verified .deb only on Ubuntu 24.04+ (Docker's supported Linux).
+# the SHA-256-verified .deb only on Ubuntu 24.04+ and Debian 13.
 #   gff set install.tools.sbx true
 if gff_opt_in install.tools.sbx; then
   if [ -f "${BASE_DIR}/opt/scripts/system/install_sbx.sh" ]; then

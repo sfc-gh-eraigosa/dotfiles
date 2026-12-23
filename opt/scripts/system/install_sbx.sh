@@ -9,19 +9,20 @@
 #   * Local sandboxes start only when the user can open /dev/kvm ("your user
 #     account in the kvm group"). Fleet hosts ship /dev/kvm as root:kvm 0660
 #     with nobody in the group, so this script adds $USER to it.
-#   * Docker supports Linux on Ubuntu 24.04+ only (amd64 + arm64). Rather than
+#   * Docker lists Ubuntu 24.04+ only (amd64 + arm64); its 24.04 package also
+#     runs on Debian 13, so the Pis take that one. Rather than
 #     piping get.docker.com into a root shell and adding an apt source, we
 #     fetch the pinned .deb from github.com/docker/sbx-releases and verify it
 #     against the SHA-256 digest GitHub records for that release asset.
-#     Fail-closed: no digest, no install. Other distros (Debian on the Pis,
-#     Ubuntu 22.04 on the Jetson / WSL) get the kvm step and a SKIP note.
+#     Fail-closed: no digest, no install. Other distros (such as
+#     Ubuntu 22.04 on the Jetson and WSL) get the kvm step and a SKIP note.
 #   * Opt-in (gff install.tools.sbx, boolDefault false); `sbx login` is left
 #     to the user (it opens a browser, or takes a PAT on headless hosts).
 #
 # Safe to re-run: a host already on SBX_VERSION downloads nothing, and a user
 # already in the kvm group is left alone.
 # Env overrides:
-#   SBX_VERSION       release to install (default: versions.tsv `sbx` row, else 0.55.2)
+#   SBX_VERSION       release to install (default: versions.tsv `sbx` row, else 0.57.0)
 #   SBX_FORCE=1       reinstall even when the wanted version is present
 #   SBX_RELEASE_BASE  download base (default: https://github.com/docker/sbx-releases/releases/download)
 #   SBX_API_BASE      GitHub API base for the asset digest (default: https://api.github.com)
@@ -39,7 +40,7 @@ fi
 command -v pins_want >/dev/null 2>&1 || pins_want() { printf '%s\n' "${2:-}"; }
 command -v pins_latest_gh >/dev/null 2>&1 || pins_latest_gh() { return 1; }
 
-SBX_VERSION="${SBX_VERSION:-$(pins_want sbx 0.55.2)}"
+SBX_VERSION="${SBX_VERSION:-$(pins_want sbx 0.57.0)}"
 RELEASE_BASE="${SBX_RELEASE_BASE:-https://github.com/docker/sbx-releases/releases/download}"
 API_BASE="${SBX_API_BASE:-https://api.github.com}"
 OS_RELEASE="${SBX_OS_RELEASE:-/etc/os-release}"
@@ -98,7 +99,7 @@ if [ "${SBX_VERSION}" = "latest" ]; then
     SBX_VERSION="$(pins_latest_gh docker/sbx-releases)" || die "could not resolve the latest sbx release"
 fi
 case "${SBX_VERSION}" in
-    *[!0-9.]*|"") die "SBX_VERSION must look like 0.55.2 (got '${SBX_VERSION}')" ;;
+    *[!0-9.]*|"") die "SBX_VERSION must look like 0.57.0 (got '${SBX_VERSION}')" ;;
 esac
 
 case "$(uname -m)" in
@@ -116,8 +117,14 @@ fi
 case "${OS_ID}:${OS_VERSION_ID}" in
     ubuntu:24.04) SBX_DISTRO="ubuntu2404" ;;
     ubuntu:26.04) SBX_DISTRO="ubuntu2604" ;;
+    debian:13)
+        # Proven on a Pi 5 (Debian 13, arm64) with sbx 0.57.0. The 26.04 package
+        # is reported to need a newer glibc than Debian 13 has.
+        SBX_DISTRO="ubuntu2404"
+        info "Docker does not list Debian; using its Ubuntu 24.04 package, which runs on Debian 13."
+        ;;
     *)
-        info "SKIP sbx: Docker supports Linux sandboxes on Ubuntu 24.04+ only (this host: ${OS_ID:-unknown} ${OS_VERSION_ID:-?})."
+        info "SKIP sbx: no build for this distro (this host: ${OS_ID:-unknown} ${OS_VERSION_ID:-?}; needs Ubuntu 24.04+ or Debian 13)."
         exit 0
         ;;
 esac
