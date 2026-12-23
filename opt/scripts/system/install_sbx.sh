@@ -90,8 +90,11 @@ elif ! can_root; then
     warn "sudo needs a password and there is no terminal; not adding ${SBX_USER} to the kvm group. Re-run install.sh interactively."
 else
     info "Adding ${SBX_USER} to the kvm group (for ${KVM_DEV})..."
-    as_root usermod -aG kvm "${SBX_USER}" || die "usermod -aG kvm ${SBX_USER} failed"
-    ok "kvm group: added ${SBX_USER}. Log out and back in (or run: newgrp kvm) for it to apply."
+    if as_root usermod -aG kvm "${SBX_USER}"; then
+        ok "kvm group: added ${SBX_USER}. Log out and back in (or run: newgrp kvm) for it to apply."
+    else
+        warn "could not add ${SBX_USER} to the kvm group; local sandboxes will not start until that is fixed."
+    fi
 fi
 
 # --- 2. sbx CLI -----------------------------------------------------------------
@@ -129,16 +132,23 @@ case "${OS_ID}:${OS_VERSION_ID}" in
         ;;
 esac
 
-# `sbx version` output varies by release; take the first x.y.z it prints.
+# The packaged version, from dpkg: an sbx earlier on PATH must not hide it.
 installed_version() {
-    if command -v sbx >/dev/null 2>&1; then
-        sbx version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1
+    dpkg-query -W -f '${Version}' docker-sbx 2>/dev/null | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+' || true
+}
+
+# Name an sbx that comes before the packaged one on PATH.
+warn_if_shadowed() {
+    seen="$(sbx version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)" || true
+    if [ "${seen}" != "$1" ]; then
+        warn "$(command -v sbx || echo 'no sbx') comes first on PATH and reports ${seen:-nothing}, not the installed $1."
     fi
 }
 
 HAVE="$(installed_version)"
 if [ "${HAVE}" = "${SBX_VERSION}" ] && [ "${SBX_FORCE:-0}" != "1" ]; then
-    ok "sbx already installed: $(command -v sbx) (${HAVE})"
+    ok "sbx already installed: docker-sbx (${HAVE})"
+    warn_if_shadowed "${HAVE}"
     exit 0
 fi
 
@@ -202,10 +212,19 @@ ACTUAL="$(sha256_of "${TMP_DIR}/${ASSET}")"
 # apt drops to the _apt user to read a local .deb; let it into the temp dir.
 chmod 755 "${TMP_DIR}"
 chmod 644 "${TMP_DIR}/${ASSET}"
-as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "${TMP_DIR}/${ASSET}" \
-    || die "apt-get install ${ASSET} failed"
+# --allow-downgrades: a rolled-back pin must move the host back.
+# NEEDRESTART_SUSPEND: do not restart unrelated services along the way.
+set -- install -y --allow-downgrades
+if [ "${SBX_FORCE:-0}" = "1" ]; then set -- "$@" --reinstall; fi
+apt_get() { as_root env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get "$@"; }
+if ! apt_get "$@" "${TMP_DIR}/${ASSET}"; then
+    info "Refreshing the apt package lists and retrying once..."
+    apt_get update || warn "apt-get update reported problems"
+    apt_get "$@" "${TMP_DIR}/${ASSET}" || die "apt-get install ${ASSET} failed"
+fi
 
 NOW="$(installed_version)"
-[ -n "${NOW}" ] || die "sbx is not on PATH after installing ${ASSET}"
-[ "${NOW}" = "${SBX_VERSION}" ] || warn "installed ${ASSET} but sbx reports ${NOW}"
+[ -n "${NOW}" ] || die "docker-sbx is not installed after installing ${ASSET}"
+[ "${NOW}" = "${SBX_VERSION}" ] || warn "installed ${ASSET} but the package reports ${NOW}"
+warn_if_shadowed "${NOW}"
 ok "Success! sbx ${NOW} (sha256 verified). Next: sbx login"

@@ -52,11 +52,27 @@ BIN="${TMP}/stubs"; STATE="${TMP}/state"; mkdir -p "${BIN}" "${STATE}"
 printf '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) cat "%s/arch" ;; *) echo Linux ;; esac\n' "${STATE}" > "${BIN}/uname"
 printf '#!/bin/sh\ncase "$1" in -u) echo 1000 ;; -un) echo tester ;; -nG) cat "%s/groups" ;; *) echo tester ;; esac\n' "${STATE}" > "${BIN}/id"
 printf '#!/bin/sh\nif [ "$1" = "-n" ]; then [ -e "%s/nosudo" ] && exit 1; exit 0; fi\nexec "$@"\n' "${STATE}" > "${BIN}/sudo"
-printf '#!/bin/sh\necho "usermod $*" >> "%s/log"\nprintf " kvm" >> "%s/groups"\n' "${STATE}" "${STATE}" > "${BIN}/usermod"
-# apt-get "installs" the fixture .deb: its content is the version it carries.
-printf '#!/bin/sh\necho "apt-get $*" >> "%s/log"\nfor a; do case "$a" in *.deb) cp "$a" "%s/sbx_version" ;; esac; done\n' "${STATE}" "${STATE}" > "${BIN}/apt-get"
+printf '#!/bin/sh\necho "usermod $*" >> "%s/log"\n[ -e "%s/nousermod" ] && exit 6\nprintf " kvm" >> "%s/groups"\n' "${STATE}" "${STATE}" "${STATE}" > "${BIN}/usermod"
 printf '#!/bin/sh\n[ -s "%s/sbx_version" ] || exit 127\necho "sbx version v$(cat "%s/sbx_version") (fixture)"\n' "${STATE}" "${STATE}" > "${BIN}/sbx"
 }
+# apt-get "installs" the fixture .deb: its content is the version it carries.
+# Like the real one it refuses a downgrade without --allow-downgrades, and
+# fails until `update` has run while $STATE/stale exists.
+cat > "${BIN}/apt-get" <<STUB
+#!/bin/sh
+echo "apt-get \$* [needrestart=\${NEEDRESTART_SUSPEND:-}]" >> "${STATE}/log"
+[ "\$1" = update ] && { rm -f "${STATE}/stale"; exit 0; }
+[ -e "${STATE}/stale" ] && exit 100
+for a; do case "\$a" in *.deb)
+    have=\$(cat "${STATE}/sbx_version" 2>/dev/null); want=\$(cat "\$a")
+    if [ -n "\$have" ] && [ "\$have" != "\$want" ] && [ "\$(printf '%s\n%s\n' "\$have" "\$want" | sort -V | tail -1)" = "\$have" ]; then
+        case " \$* " in *" --allow-downgrades "*) ;; *) exit 100 ;; esac
+    fi
+    cp "\$a" "${STATE}/sbx_version" ;;
+esac; done
+STUB
+# shellcheck disable=SC2016 # the stub expands it when it runs
+printf '#!/bin/sh\n[ -s "%s/sbx_version" ] || exit 1\nprintf "%%s-1~ubuntu.24.04~noble" "$(cat "%s/sbx_version")"\n' "${STATE}" "${STATE}" > "${BIN}/dpkg-query"
 chmod +x "${BIN}"/*
 
 REL="${TMP}/releases"; API="${TMP}/api"
@@ -176,6 +192,40 @@ assert_eq "$(printf '%s' "${out}" | grep -c 'sudo needs a password')" "2" "both 
 reset_host aarch64 "tester kvm"
 out="$(run_sbx "${TMP}/ubuntu2404" SBX_VERSION='0.57.0/../../x')"; rc=$?
 assert_eq "${rc}" "1" "malformed SBX_VERSION exits 1"
+
+# 11. A rolled-back pin moves the host back.
+reset_host aarch64 "tester kvm"; printf '0.58.0' > "${STATE}/sbx_version"
+out="$(run_sbx "${TMP}/ubuntu2404")"; rc=$?
+assert_eq "${rc}" "0" "downgrade to the pin exits 0"
+assert_eq "$(cat "${STATE}/sbx_version")" "0.57.0" "the host is back on the pin"
+
+# 12. A failed usermod warns, and sbx still installs.
+reset_host aarch64 "tester"; touch "${STATE}/nousermod"
+out="$(run_sbx "${TMP}/ubuntu2404")"; rc=$?
+assert_eq "${rc}" "0" "failed usermod exits 0"
+assert_eq "$(cat "${STATE}/sbx_version" 2>/dev/null)" "0.57.0" "sbx installs even when usermod fails"
+assert_eq "$(printf '%s' "${out}" | grep -c 'could not add tester to the kvm group')" "1" "the failed usermod is warned about"
+
+# 13. Stale apt lists: refresh once and retry. Services are not restarted.
+reset_host aarch64 "tester kvm"; touch "${STATE}/stale"
+out="$(run_sbx "${TMP}/ubuntu2404")"; rc=$?
+assert_eq "${rc}" "0" "stale apt lists exit 0"
+assert_eq "$(grep -c '^apt-get update' "${STATE}/log")" "1" "apt lists are refreshed once"
+assert_eq "$(grep -c '^apt-get install .*needrestart=\]' "${STATE}/log")" "0" "every install suspends needrestart"
+
+# 14. SBX_FORCE=1 really reinstalls.
+: > "${STATE}/log"
+out="$(run_sbx "${TMP}/ubuntu2404" SBX_FORCE=1)"
+assert_eq "$(grep -c '^apt-get install .*--reinstall' "${STATE}/log")" "1" "SBX_FORCE=1 passes --reinstall"
+
+# 15. Another sbx earlier on PATH: named, and the package is not fetched again.
+printf '#!/bin/sh\necho "sbx version v0.10.0"\n' > "${BIN}/sbx.shadow"; cp "${BIN}/sbx" "${BIN}/sbx.keep"
+cp "${BIN}/sbx.shadow" "${BIN}/sbx"; chmod +x "${BIN}/sbx"; : > "${STATE}/log"
+out="$(run_sbx "${TMP}/ubuntu2404")"; rc=$?
+assert_eq "${rc}" "0" "shadowed sbx exits 0"
+assert_eq "$(grep -c '^apt-get' "${STATE}/log")" "0" "a shadowed sbx does not trigger a reinstall"
+assert_eq "$(printf '%s' "${out}" | grep -c 'comes first on PATH')" "1" "the shadowing sbx is named"
+mv "${BIN}/sbx.keep" "${BIN}/sbx"; rm -f "${BIN}/sbx.shadow"
 
 # --- wiring --------------------------------------------------------------------
 assert_grep "features.yaml declares install.tools.sbx" 'path: install\.tools\.sbx$' "${FEATURES}"
