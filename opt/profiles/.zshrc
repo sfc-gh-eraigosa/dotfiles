@@ -481,17 +481,6 @@ goenv() {
   goenv "$@"
 }
 
-# OpenClaw Lazy Completion
-openclaw() {
-  unset -f openclaw
-  if [ -f "$HOME/.openclaw/completions/openclaw.zsh" ]; then
-    source "$HOME/.openclaw/completions/openclaw.zsh"
-  elif command -v openclaw >/dev/null; then
-    source <(openclaw completion --shell zsh)
-  fi
-  openclaw "$@"
-}
-
 # htop wrapper: graph-filled header, top processes only (gff install.tools.htop-fit)
 [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/htop/htop-fit.sh" ] && . "${XDG_CONFIG_HOME:-$HOME/.config}/htop/htop-fit.sh"
 

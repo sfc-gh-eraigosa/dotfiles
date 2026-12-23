@@ -366,9 +366,6 @@ fi
 # OpenClaw Integration
 [ -f "$HOME/.openclaw.sh" ] && source "$HOME/.openclaw.sh"
 
-# OpenClaw Completion
-command -v openclaw >/dev/null && source <(openclaw completion --shell bash)
-
 # htop wrapper: graph-filled header, top processes only (gff install.tools.htop-fit)
 [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/htop/htop-fit.sh" ] && . "${XDG_CONFIG_HOME:-$HOME/.config}/htop/htop-fit.sh"
 
