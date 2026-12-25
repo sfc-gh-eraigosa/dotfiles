@@ -70,6 +70,27 @@ func ParseRemoteURL(url string) (NWO, error) {
 	return NWO{Owner: owner, Repo: repoName}, nil
 }
 
+// RemoteHost is the host in a git remote URL, lower case and without a port;
+// "" for a local path. An ssh alias comes back as written.
+func RemoteHost(url string) string {
+	u := strings.TrimSpace(url)
+	if i := strings.Index(u, "://"); i >= 0 {
+		if strings.EqualFold(u[:i], "file") {
+			return ""
+		}
+		u, _, _ = strings.Cut(u[i+3:], "/")
+		u = u[strings.LastIndex(u, "@")+1:]
+	} else {
+		host, _, scp := strings.Cut(u, ":")
+		if !scp || strings.Contains(host, "/") {
+			return ""
+		}
+		return strings.ToLower(host[strings.LastIndex(host, "@")+1:])
+	}
+	host, _, _ := strings.Cut(u, ":")
+	return strings.ToLower(host)
+}
+
 // Resolver resolves a repo's NWO via gh (with an origin-URL fallback) and
 // caches the result. A nil Cache disables caching.
 //

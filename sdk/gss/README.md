@@ -36,7 +36,7 @@ logged in, which an App may not ask. Name the account and the host in the settin
 | `~/.config/gss/config.yaml` | Environment | What it does |
 |---|---|---|
 | `defaults.user` | `GSS_DEFAULTS_USER` | the account in worker names and branches. `my-app[bot]` becomes `my-app-bot`. `--user` still wins. Unset: git email, then `$USER` |
-| `github.host` | `GSS_GITHUB_HOST` | the host every `gh` call uses (as `GH_HOST`). Unset: `gh` decides |
+| `github.host` | `GSS_GITHUB_HOST` | the host `gh` calls use (as `GH_HOST`) in a checkout whose `origin` is on it. Other checkouts, or unset: `gh` decides |
 
 `git` doesn't read `GH_TOKEN`. Use an `https://` origin and let `gh` supply the token:
 

@@ -115,3 +115,41 @@ func TestNewGHClientReportsABrokenConfig(t *testing.T) {
 		t.Fatal("a config that can't be read was ignored")
 	}
 }
+
+// github.host is one setting for the machine: a checkout on another host must
+// keep working, because gh refuses a GH_HOST none of its remotes is on.
+func TestConfiguredHostOnlyWhereOriginIsOnIt(t *testing.T) {
+	bin, log := t.TempDir(), filepath.Join(t.TempDir(), "gh.log")
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(appGH), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("GH_LOG", log)
+	t.Setenv("GH_HOST", "")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GSS_GITHUB_HOST", "ghe.example")
+	was := repoPath
+	t.Cleanup(func() { repoPath = was })
+	for origin, want := range map[string]string{
+		"https://github.com/o/r.git":  "host= ",
+		"https://ghe.example/o/r.git": "host=ghe.example ",
+		"":                            "host=ghe.example ",
+	} {
+		repoPath = t.TempDir()
+		gcGit(t, repoPath, "init", "-b", "main")
+		if origin != "" {
+			gcGit(t, repoPath, "remote", "add", "origin", origin)
+		}
+		_ = os.Remove(log)
+		c, err := newGHClient()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.PRView(context.Background(), 7); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(log); !strings.HasPrefix(string(b), want) {
+			t.Errorf("origin %q: %q, want %q", origin, b, want)
+		}
+	}
+}

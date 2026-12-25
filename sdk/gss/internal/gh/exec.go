@@ -99,7 +99,7 @@ func NewSystemClientInDir(dir string) *SystemClient {
 	return &SystemClient{exec: &systemExec{bin: "gh", dir: dir}}
 }
 
-// OnHost makes every gh call use host (gh's own GH_HOST variable). An empty
+// OnHost makes every call of the returned client use host (gh's own GH_HOST variable). An empty
 // host changes nothing: gh picks one from its login and the git remotes.
 // Naming it matters when the only login is a token in the environment, which
 // says nothing about the host it belongs to.

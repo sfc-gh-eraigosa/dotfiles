@@ -587,8 +587,8 @@ behavior:
   force_with_lease:        true   # use --force-with-lease on rebase pushes
 
 github:
-  # Passed to every gh call as GH_HOST. Needed off GitHub.com, and useful when the
-  # only login is in the environment (see README, GitHub App logins).
+  # Passed to gh as GH_HOST where origin is on this host; other checkouts are left
+  # alone. Useful when the only login is in the environment (see README, GitHub App logins).
   host:                          # default: gh decides, from its login and the remotes
   default_repo_resolution: gh    # gh | origin | manual
 

@@ -334,7 +334,7 @@ behavior:
   force_with_lease:        true   # use --force-with-lease on rebase pushes
 
 github:
-  host:                          # passed to gh as GH_HOST; default: gh decides
+  host:                          # GH_HOST for gh where origin is on it; default: gh decides
   default_repo_resolution: gh    # gh | origin | manual
 
 suffixes:

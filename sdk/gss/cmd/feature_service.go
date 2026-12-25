@@ -44,7 +44,7 @@ func newFeatureService() (*feature.Service, error) {
 	// the shell is sitting in. That is how `gss -r <dotfiles> feature start`
 	// run from another checkout registered the feature under that other
 	// repo, with its base commit, and still reported success.
-	ghc := gh.NewSystemClientInDir(repoPath).OnHost(cfg.GitHub.Host)
+	ghc := ghClientFor(cfg, repoPath, sys)
 	regDir := expandHome(cfg.Paths.RegistryDir)
 
 	nwo, err := repo.NewResolverInDir(ghc, runner, repo.NewCache(regDir), repoPath).Resolve(context.Background(), "")
@@ -88,7 +88,22 @@ func newGHClient() (*gh.SystemClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	return gh.NewSystemClientInDir(getRepoPath()).OnHost(cfg.GitHub.Host), nil
+	return ghClientFor(cfg, getRepoPath(), git.NewSystemRunner()), nil
+}
+
+// ghClientFor applies github.host only to a repository whose origin is on that
+// host, or whose origin names none. The setting is for the whole machine, and
+// gh refuses a checkout that has no remote on GH_HOST; elsewhere gh decides,
+// as it does without the setting.
+func ghClientFor(cfg config.Config, path string, g git.Runner) *gh.SystemClient {
+	c := gh.NewSystemClientInDir(path)
+	out, err := g.Run(context.Background(), "-C", path, "remote", "get-url", "origin")
+	if err == nil {
+		if h := repo.RemoteHost(string(out)); h != "" && !strings.EqualFold(h, cfg.GitHub.Host) {
+			return c
+		}
+	}
+	return c.OnHost(cfg.GitHub.Host)
 }
 
 // newRegistryStore builds just the registry Store from config — the minimal
