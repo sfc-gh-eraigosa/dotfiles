@@ -41,6 +41,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -96,6 +97,17 @@ func NewSystemClient() *SystemClient {
 // given to --repo; an empty dir behaves like NewSystemClient.
 func NewSystemClientInDir(dir string) *SystemClient {
 	return &SystemClient{exec: &systemExec{bin: "gh", dir: dir}}
+}
+
+// OnHost makes every call of the returned client use host (gh's own GH_HOST variable). An empty
+// host changes nothing: gh picks one from its login and the git remotes.
+// Naming it matters when the only login is a token in the environment, which
+// says nothing about the host it belongs to.
+func (c *SystemClient) OnHost(host string) *SystemClient {
+	if e, ok := c.exec.(*systemExec); ok && host != "" {
+		return &SystemClient{exec: &systemExec{bin: e.bin, dir: e.dir, host: host}}
+	}
+	return c
 }
 
 // NewClientWithExec returns a SystemClient backed by a caller-supplied Exec.
@@ -225,6 +237,9 @@ func (c *SystemClient) RepoView(ctx context.Context) (RepoInfo, error) {
 // non-zero `gh auth status` is mapped to errors.ErrGHAuthRequired so
 // callers can errors.Is the well-known sentinel (and the exit-code map
 // resolves it) rather than matching on gh's free-text output.
+//
+// No gss command calls it: gh asks who is logged in, which GitHub refuses to
+// a GitHub App, so a check up front would stop a login that works.
 func (c *SystemClient) AuthStatus(ctx context.Context) error {
 	if _, err := c.exec.Run(ctx, "auth", "status"); err != nil {
 		return fmt.Errorf("%w: %v", errors.ErrGHAuthRequired, err)
@@ -366,6 +381,8 @@ type systemExec struct {
 	// unscoped will resolve and mutate whichever repo the shell happens to
 	// be in — the defect behind --repo silently acting on the wrong repo.
 	dir string
+	// host is set as GH_HOST for gh; empty leaves the environment alone.
+	host string
 }
 
 func (s *systemExec) Run(ctx context.Context, args ...string) ([]byte, error) {
@@ -375,6 +392,9 @@ func (s *systemExec) Run(ctx context.Context, args ...string) ([]byte, error) {
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = s.dir
+	if s.host != "" {
+		cmd.Env = append(os.Environ(), "GH_HOST="+s.host) // the last one wins
+	}
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb

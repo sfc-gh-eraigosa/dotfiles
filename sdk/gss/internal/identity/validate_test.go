@@ -179,3 +179,22 @@ func TestResolveUser_NothingResolves(t *testing.T) {
 		t.Errorf("err = %v; want wrapping ErrInvalidIdent", err)
 	}
 }
+
+func TestResolveUser_Configured(t *testing.T) {
+	src := identity.UserSources{
+		Configured: "My-App[bot]",
+		GHLogin:    func() (string, error) { t.Error("asked gh"); return "", nil },
+		GitEmail:   func() (string, error) { t.Error("asked git"); return "", nil },
+	}
+	if got, err := identity.ResolveUser(src); err != nil || got != "my-app-bot" {
+		t.Errorf("configured = %q, %v", got, err)
+	}
+	src.Override = "erai"
+	if got, err := identity.ResolveUser(src); err != nil || got != "erai" {
+		t.Errorf("--user must win: %q, %v", got, err)
+	}
+	src.Override, src.Configured = "", "9"
+	if _, err := identity.ResolveUser(src); err == nil || !strings.Contains(err.Error(), "GSS_DEFAULTS_USER") {
+		t.Errorf("a bad setting must be named, not skipped: %v", err)
+	}
+}

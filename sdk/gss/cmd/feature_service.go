@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -44,7 +45,7 @@ func newFeatureService() (*feature.Service, error) {
 	// the shell is sitting in. That is how `gss -r <dotfiles> feature start`
 	// run from another checkout registered the feature under that other
 	// repo, with its base commit, and still reported success.
-	ghc := gh.NewSystemClientInDir(repoPath)
+	ghc := ghClientFor(cfg, repoPath, sys)
 	regDir := expandHome(cfg.Paths.RegistryDir)
 
 	nwo, err := repo.NewResolverInDir(ghc, runner, repo.NewCache(regDir), repoPath).Resolve(context.Background(), "")
@@ -68,9 +69,10 @@ func newFeatureService() (*feature.Service, error) {
 		BranchPrefix: "feature",
 		Provenance:   provenanceHere(),
 		UserSources: identity.UserSources{
-			// GHLogin is intentionally nil: the gh.Client has no CurrentUser
-			// verb in v1, so user resolution falls through git email → $USER.
-			// Wiring the gh login step needs a small internal/gh addition.
+			Configured: cfg.Defaults.User,
+			// GHLogin is intentionally nil: GitHub refuses "who am I" to a
+			// GitHub App, so nothing asks; without a configured user, git
+			// email → $USER decide.
 			GitEmail: func() (string, error) {
 				out, err := runner.Run(context.Background(), "-C", repoPath, "config", "user.email")
 				return strings.TrimSpace(string(out)), err
@@ -78,6 +80,63 @@ func newFeatureService() (*feature.Service, error) {
 			Getenv: os.Getenv,
 		},
 	}, nil
+}
+
+// newGHClient is the gh client for --repo on the configured host, for the
+// commands that need no feature.Service.
+func newGHClient() (*gh.SystemClient, error) {
+	cfg, err := config.Load(config.Options{})
+	if err != nil {
+		return nil, err
+	}
+	return ghClientFor(cfg, getRepoPath(), git.NewSystemRunner()), nil
+}
+
+// ghClientFor applies github.host only to a repository whose origin is on that
+// host. The setting is for the whole machine, and gh refuses a checkout that
+// has no remote on GH_HOST; elsewhere gh decides, as it does without the
+// setting.
+func ghClientFor(cfg config.Config, path string, g git.Runner) *gh.SystemClient {
+	c := gh.NewSystemClientInDir(path)
+	if cfg.GitHub.Host == "" {
+		return c
+	}
+	// The address git uses, then the one written down: an insteadOf rule may
+	// point the first at a local copy.
+	for _, args := range [][]string{{"remote", "get-url", "origin"}, {"config", "--get", "remote.origin.url"}} {
+		out, err := g.Run(context.Background(), "-C", append([]string{path}, args...)...)
+		if err != nil {
+			continue
+		}
+		if h := repo.RemoteHost(string(out)); h != "" {
+			if strings.EqualFold(h, cfg.GitHub.Host) || (repo.OverSSH(string(out)) && strings.EqualFold(sshHost(h), cfg.GitHub.Host)) {
+				return c.OnHost(cfg.GitHub.Host)
+			}
+			return c
+		}
+	}
+	return c
+}
+
+// sshHost is the real host behind an ssh alias, as gh finds it: from the
+// user's ssh config, with GitHub's port-443 name counted as github.com.
+func sshHost(alias string) string {
+	if strings.HasPrefix(alias, "-") {
+		return alias
+	}
+	host := alias
+	if out, err := exec.Command("ssh", "-G", alias).Output(); err == nil {
+		for _, l := range strings.Split(string(out), "\n") {
+			if h, ok := strings.CutPrefix(l, "hostname "); ok {
+				host = strings.TrimSpace(h)
+				break
+			}
+		}
+	}
+	if strings.EqualFold(host, "ssh.github.com") {
+		return "github.com"
+	}
+	return host
 }
 
 // newRegistryStore builds just the registry Store from config — the minimal

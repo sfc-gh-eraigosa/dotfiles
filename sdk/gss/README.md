@@ -28,6 +28,23 @@ gss status --repo ~/git/project-a
 Scan for dirty repositories:
 gss scan ~/git
 
+## GitHub App logins
+
+`gss` works with an App's installation token in `GH_TOKEN`. It never asks GitHub who is
+logged in, which an App may not ask. Name the account and the host in the settings:
+
+| `~/.config/gss/config.yaml` | Environment | What it does |
+|---|---|---|
+| `defaults.user` | `GSS_DEFAULTS_USER` | the account in worker names and branches. `my-app[bot]` becomes `my-app-bot`. `--user` still wins. Unset: git email, then `$USER` |
+| `github.host` | `GSS_GITHUB_HOST` | the host `gh` calls use (as `GH_HOST`) in a checkout whose `origin` is on it (an ssh alias counts as the host behind it). Other checkouts, or unset: `gh` decides |
+
+`git` doesn't read `GH_TOKEN`. Use an `https://` origin and let `gh` supply the token:
+
+    git config credential.https://github.com.helper '!gh auth git-credential'
+
+Commits keep the name and email from `git config`; set those for the App yourself. On a
+GitHub Enterprise Server host, `gh` reads `GH_ENTERPRISE_TOKEN` instead of `GH_TOKEN`.
+
 ## Safety Features
 - Auto-Backup: Every push creates a backup/gss-TIMESTAMP branch.
 - Rebase by Default: Encourages a clean history by using pull --rebase.

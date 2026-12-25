@@ -8,7 +8,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/gss/internal/feature"
-	"github.com/sfc-gh-eraigosa/dotfiles/sdk/gss/internal/gh"
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/gss/internal/git"
 )
 
@@ -32,9 +31,13 @@ exists. "Observable state wins over the registry."`,
 		if err != nil {
 			fail(err)
 		}
+		ghc, err := newGHClient()
+		if err != nil {
+			fail(err)
+		}
 		// audit is a recovery tool — give it only the registry + read-only
 		// git/gh observers + the repo path; no origin/NWO resolution.
-		svc := &feature.Service{Store: store, Git: git.NewSystemRunner(), GH: gh.NewSystemClientInDir(getRepoPath())}
+		svc := &feature.Service{Store: store, Git: git.NewSystemRunner(), GH: ghc}
 		rep, err := svc.Audit(context.Background(), feature.AuditOpts{
 			Feature:  auditFeature,
 			Repair:   auditRepair,

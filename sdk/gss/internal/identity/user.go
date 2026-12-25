@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/gss/internal/errors"
@@ -14,6 +15,10 @@ type UserSources struct {
 	// Override is the --user flag value; when non-empty it wins outright
 	// (after validation).
 	Override string
+	// Configured is the account named in the settings (defaults.user). It is
+	// slugified, so a GitHub App's "my-app[bot]" is fine, and nothing below
+	// it is asked.
+	Configured string
 	// GHLogin returns `gh api user --jq .login`.
 	GHLogin func() (string, error)
 	// GitEmail returns `git config user.email`.
@@ -25,11 +30,12 @@ type UserSources struct {
 // ResolveUser resolves the worker <user> segment by precedence
 // (design.md → "Worker identity"):
 //
-//	--user override  →  gh login  →  slug(git email)  →  $USER
+//	--user override  →  defaults.user  →  gh login  →  slug(git email)  →  $USER
 //
 // Each candidate is slugified and must satisfy ValidateUser; the first
 // valid one wins. If the override is supplied it must validate (an invalid
-// explicit --user is an error, not a silent fall-through). If nothing
+// explicit --user is an error, not a silent fall-through); so must the slug of
+// a configured account. If nothing
 // resolves, a *errors.ValidationError (wrapping ErrInvalidIdent) is
 // returned telling the caller to pass --user.
 func ResolveUser(src UserSources) (string, error) {
@@ -38,6 +44,14 @@ func ResolveUser(src UserSources) (string, error) {
 			return "", err
 		}
 		return src.Override, nil
+	}
+
+	if src.Configured != "" {
+		u := slugify(src.Configured)
+		if err := ValidateUser(u); err != nil {
+			return "", fmt.Errorf("defaults.user (GSS_DEFAULTS_USER) %q: %w", src.Configured, err)
+		}
+		return u, nil
 	}
 
 	if src.GHLogin != nil {
@@ -66,7 +80,7 @@ func ResolveUser(src UserSources) (string, error) {
 		}
 	}
 
-	return "", errors.NewValidationError("user", "could not resolve a valid user from gh login, git email, or $USER; pass --user")
+	return "", errors.NewValidationError("user", "could not resolve a valid user from gh login, git email, or $USER; pass --user or set defaults.user")
 }
 
 // slugify lower-cases s, replaces every run of non-[a-z0-9] with a single
