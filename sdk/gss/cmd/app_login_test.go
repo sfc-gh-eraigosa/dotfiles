@@ -123,6 +123,10 @@ func TestConfiguredHostOnlyWhereOriginIsOnIt(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(appGH), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	ssh := "#!/bin/sh\nh=$2; [ $h = ghe-work ] && h=ghe.example\necho user x\necho hostname $h\n"
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte(ssh), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	t.Setenv("GH_LOG", log)
 	t.Setenv("GH_HOST", "")
@@ -133,7 +137,11 @@ func TestConfiguredHostOnlyWhereOriginIsOnIt(t *testing.T) {
 	for origin, want := range map[string]string{
 		"https://github.com/o/r.git":  "host= ",
 		"https://ghe.example/o/r.git": "host=ghe.example ",
-		"":                            "host=ghe.example ",
+		"":                            "host= ", // gh may find another remote
+		"/srv/mirror/r.git":           "host= ",
+		"ghe-work:o/r.git":            "host=ghe.example ",
+		"other-work:o/r.git":          "host= ",
+		"https://ghe-work/o/r.git":    "host= ", // ssh's names mean nothing to https
 	} {
 		repoPath = t.TempDir()
 		gcGit(t, repoPath, "init", "-b", "main")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -92,18 +93,50 @@ func newGHClient() (*gh.SystemClient, error) {
 }
 
 // ghClientFor applies github.host only to a repository whose origin is on that
-// host, or whose origin names none. The setting is for the whole machine, and
-// gh refuses a checkout that has no remote on GH_HOST; elsewhere gh decides,
-// as it does without the setting.
+// host. The setting is for the whole machine, and gh refuses a checkout that
+// has no remote on GH_HOST; elsewhere gh decides, as it does without the
+// setting.
 func ghClientFor(cfg config.Config, path string, g git.Runner) *gh.SystemClient {
 	c := gh.NewSystemClientInDir(path)
-	out, err := g.Run(context.Background(), "-C", path, "remote", "get-url", "origin")
-	if err == nil {
-		if h := repo.RemoteHost(string(out)); h != "" && !strings.EqualFold(h, cfg.GitHub.Host) {
+	if cfg.GitHub.Host == "" {
+		return c
+	}
+	// The address git uses, then the one written down: an insteadOf rule may
+	// point the first at a local copy.
+	for _, args := range [][]string{{"remote", "get-url", "origin"}, {"config", "--get", "remote.origin.url"}} {
+		out, err := g.Run(context.Background(), "-C", append([]string{path}, args...)...)
+		if err != nil {
+			continue
+		}
+		if h := repo.RemoteHost(string(out)); h != "" {
+			if strings.EqualFold(h, cfg.GitHub.Host) || (repo.OverSSH(string(out)) && strings.EqualFold(sshHost(h), cfg.GitHub.Host)) {
+				return c.OnHost(cfg.GitHub.Host)
+			}
 			return c
 		}
 	}
-	return c.OnHost(cfg.GitHub.Host)
+	return c
+}
+
+// sshHost is the real host behind an ssh alias, as gh finds it: from the
+// user's ssh config, with GitHub's port-443 name counted as github.com.
+func sshHost(alias string) string {
+	if strings.HasPrefix(alias, "-") {
+		return alias
+	}
+	host := alias
+	if out, err := exec.Command("ssh", "-G", alias).Output(); err == nil {
+		for _, l := range strings.Split(string(out), "\n") {
+			if h, ok := strings.CutPrefix(l, "hostname "); ok {
+				host = strings.TrimSpace(h)
+				break
+			}
+		}
+	}
+	if strings.EqualFold(host, "ssh.github.com") {
+		return "github.com"
+	}
+	return host
 }
 
 // newRegistryStore builds just the registry Store from config — the minimal

@@ -22,5 +22,8 @@ func TestRemoteHost(t *testing.T) {
 		if got := repo.RemoteHost(url); got != want {
 			t.Errorf("RemoteHost(%q) = %q, want %q", url, got, want)
 		}
+		if got, want := repo.OverSSH(url), want != "" && url[:4] != "http"; got != want {
+			t.Errorf("OverSSH(%q) = %v", url, got)
+		}
 	}
 }

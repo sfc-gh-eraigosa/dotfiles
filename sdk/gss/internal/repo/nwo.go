@@ -91,6 +91,16 @@ func RemoteHost(url string) string {
 	return strings.ToLower(host)
 }
 
+// OverSSH reports whether git reaches the remote through ssh, so that its host
+// may be an alias from the ssh config.
+func OverSSH(url string) bool {
+	u := strings.TrimSpace(url)
+	if scheme, _, ok := strings.Cut(u, "://"); ok {
+		return strings.EqualFold(scheme, "ssh") || strings.EqualFold(scheme, "git+ssh")
+	}
+	return RemoteHost(u) != ""
+}
+
 // Resolver resolves a repo's NWO via gh (with an origin-URL fallback) and
 // caches the result. A nil Cache disables caching.
 //
