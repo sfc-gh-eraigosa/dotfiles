@@ -115,7 +115,7 @@ func init() {
 	f.StringVar(&workerPurpose, "purpose", "", "Worker purpose, e.g. api/ui (required)")
 	f.StringVar(&workerDesc, "description", "", "Worker description (required)")
 	f.StringVar(&workerBase, "base", "", "Base branch (default: the feature's default base)")
-	f.StringVar(&workerUser, "user", "", "User (default: resolved from git email / $USER)")
+	f.StringVar(&workerUser, "user", "", "User (default: defaults.user, else git email / $USER)")
 	f.BoolVar(&workerForce, "force-suffix", false, "Force a random suffix even when the bare ref is free")
 	f.StringVar(&workerGoal, "goal", "", "Worker goal (seeds WORKER.md)")
 	f.BoolVar(&workerJSON, "json", false, "Emit the created worker as JSON (worker_ref/branch/worktree_path/base_branch)")

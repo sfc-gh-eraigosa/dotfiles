@@ -91,7 +91,7 @@ A worker is identified by three parts:
 
 | Part      | Source                                                              |
 |-----------|---------------------------------------------------------------------|
-| `user`    | `gh api user --jq .login`, else slug of `git config user.email`, else `$USER`. Override with `--user`. |
+| `user`    | slug of the `defaults.user` setting, else of `git config user.email`, else `$USER`. Override with `--user`. |
 | `purpose` | Short kebab-case role from `--purpose` (e.g. `api`, `ui`, `docs`, `tests`). May be an alias defined by the calling agent. |
 | `suffix`  | Empty by default. A short word (3–5 lowercase letters) drawn at random from a curated 256-word list (see [Suffix wordlist](#suffix-wordlist)) appended **only** when needed to make the worker globally unique within the feature. Passing `--suffix` forces a random draw even when not strictly needed; the flag does **not** accept a user-supplied value — custom or override strings are rejected. |
 
@@ -571,7 +571,7 @@ tools:
 defaults:
   base_branch:   main          # the default_base_branch for new features
   branch_prefix: feature       # branches become <prefix>/<name>/<user>/<purpose>...
-  user:                        # override the auto-detected git/gh username
+  user:                        # account in branch names; default: git email, then $USER
   engine_hint:                 # advisory only; gss does not launch agents
 
 behavior:
@@ -587,8 +587,9 @@ behavior:
   force_with_lease:        true   # use --force-with-lease on rebase pushes
 
 github:
-  # `gh` already knows the host from auth; this is for repos hosted off GitHub.com.
-  host:                          # default: inferred from `gh auth status`
+  # Passed to every gh call as GH_HOST. Needed off GitHub.com, and useful when the
+  # only login is in the environment (see README, GitHub App logins).
+  host:                          # default: gh decides, from its login and the remotes
   default_repo_resolution: gh    # gh | origin | manual
 
 suffixes:
@@ -631,9 +632,10 @@ default-repo resolution consistent with everything else in the dotfiles.
 | Comment on a PR        | `gh pr comment <num> --body …`                          |
 | Delete remote branch   | `gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/<branch>` (only on explicit `gss feature done --delete-remote`) |
 
-Pre-flight: `gss feature` subcommands that touch GitHub run a one-time
-`gh auth status` check and `gh repo set-default` resolution at startup,
-caching the resolved `<owner>/<repo>` in the registry. `git push` is still
+No pre-flight login check: `gss` never runs `gh auth status` or `gh api user`.
+GitHub refuses "who am I" to a GitHub App, so such a check would stop a login that
+works; a real login problem shows up in the first `gh` call that needs it. The
+`<owner>/<repo>` comes from `origin` and is cached beside the registry. `git push` is still
 used for the bare "move commits to origin" case during `checkpoint` /
 `rebase` — but PR creation is always `gh pr create` (which pushes the head
 ref itself if it isn't on origin yet, so for a *first* checkpoint we skip

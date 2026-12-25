@@ -323,7 +323,7 @@ tools:
 defaults:
   base_branch:   main          # default_base_branch for new features
   branch_prefix: feature       # branches: <prefix>/<name>/<user>/<purpose>...
-  user:                        # override the auto-detected git/gh username
+  user:                        # account in branch names; default: git email, then $USER
   engine_hint:                 # advisory only; gss does not launch agents
 
 behavior:
@@ -334,7 +334,7 @@ behavior:
   force_with_lease:        true   # use --force-with-lease on rebase pushes
 
 github:
-  host:                          # default: inferred from gh auth status
+  host:                          # passed to gh as GH_HOST; default: gh decides
   default_repo_resolution: gh    # gh | origin | manual
 
 suffixes:

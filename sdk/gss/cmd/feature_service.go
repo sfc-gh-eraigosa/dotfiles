@@ -44,7 +44,7 @@ func newFeatureService() (*feature.Service, error) {
 	// the shell is sitting in. That is how `gss -r <dotfiles> feature start`
 	// run from another checkout registered the feature under that other
 	// repo, with its base commit, and still reported success.
-	ghc := gh.NewSystemClientInDir(repoPath)
+	ghc := gh.NewSystemClientInDir(repoPath).OnHost(cfg.GitHub.Host)
 	regDir := expandHome(cfg.Paths.RegistryDir)
 
 	nwo, err := repo.NewResolverInDir(ghc, runner, repo.NewCache(regDir), repoPath).Resolve(context.Background(), "")
@@ -68,9 +68,10 @@ func newFeatureService() (*feature.Service, error) {
 		BranchPrefix: "feature",
 		Provenance:   provenanceHere(),
 		UserSources: identity.UserSources{
-			// GHLogin is intentionally nil: the gh.Client has no CurrentUser
-			// verb in v1, so user resolution falls through git email → $USER.
-			// Wiring the gh login step needs a small internal/gh addition.
+			Configured: cfg.Defaults.User,
+			// GHLogin is intentionally nil: GitHub refuses "who am I" to a
+			// GitHub App, so nothing asks; without a configured user, git
+			// email → $USER decide.
 			GitEmail: func() (string, error) {
 				out, err := runner.Run(context.Background(), "-C", repoPath, "config", "user.email")
 				return strings.TrimSpace(string(out)), err
@@ -78,6 +79,16 @@ func newFeatureService() (*feature.Service, error) {
 			Getenv: os.Getenv,
 		},
 	}, nil
+}
+
+// newGHClient is the gh client for --repo on the configured host, for the
+// commands that need no feature.Service.
+func newGHClient() (*gh.SystemClient, error) {
+	cfg, err := config.Load(config.Options{})
+	if err != nil {
+		return nil, err
+	}
+	return gh.NewSystemClientInDir(getRepoPath()).OnHost(cfg.GitHub.Host), nil
 }
 
 // newRegistryStore builds just the registry Store from config — the minimal
