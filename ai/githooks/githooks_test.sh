@@ -40,6 +40,7 @@ g() {
         ${PRIVACY_GUARD_TIMING_LOG:+PRIVACY_GUARD_TIMING_LOG=$PRIVACY_GUARD_TIMING_LOG} \
         ${PRIVACY_GUARD_BUDGET_MS:+PRIVACY_GUARD_BUDGET_MS=$PRIVACY_GUARD_BUDGET_MS} \
         ${STUB_GL_LOG:+STUB_GL_LOG=$STUB_GL_LOG} \
+        ${T_EDITOR:+GIT_EDITOR=$T_EDITOR} \
         git -c core.hooksPath="$HERE" "$@"
 }
 
@@ -250,6 +251,46 @@ head -c 8000000 /dev/urandom > "$REPO/big.bin"; g -C "$REPO" add -A
 if env -i PATH="$PATH" HOME="/home/bob" USER=bob HOSTNAME=bobs-box GIT_CONFIG_GLOBAL="$HOME_T/.gitconfig" PRIVACY_GUARD_GITLEAKS=0 PRIVACY_GUARD_TIMING_LOG="$WORK/t.log" XDG_STATE_HOME="$WORK/state" git -C "$REPO" -c core.hooksPath="$HERE" commit -q -m "docs: big" >/dev/null 2>&1; then echo "PASS: pre-commit: a three-letter login does not match random bytes"; PASS=$((PASS+1)); else echo "FAIL: pre-commit: a three-letter login matches random bytes"; FAIL=$((FAIL+1)); fi
 g -C "$REPO" reset -q --hard
 
+CUT='# ------------------------ >8 ------------------------'
+printf '#!/bin/sh\nprintf "docs: note\\n%s\\nseen at /home/%s/x\\n" > "$1"\n' "$CUT" "$ID_USER" > "$ED"
+expect blocked "commit-msg: a pasted scissors line hides nothing" -- -C "$REPO" -c core.editor="$ED" commit -q --allow-empty
+printf '#!/bin/sh\nprintf "docs: note\\n# seen at /home/%s/x\\n" > "$1"\n' "$ID_USER" > "$ED"
+expect blocked "commit-msg: with -m, cleanup=scissors cuts nothing" -- -C "$REPO" -c commit.cleanup=scissors commit -q --allow-empty -m "docs: x
+$CUT
+at /home/$ID_USER/x"
+expect blocked "commit-msg: a look-alike of git's footer hides nothing" -- -C "$REPO" -c commit.cleanup=scissors commit -q --allow-empty -m "docs: x
+$CUT
+# a note
+# at /home/$ID_USER/x"
+expect blocked "commit-msg: cleanup=scissors keeps # lines" -- -C "$REPO" -c core.editor="$ED" -c commit.cleanup=scissors commit -q --allow-empty
+expect blocked "commit-msg: another comment character makes # text" -- -C "$REPO" -c core.editor="$ED" -c core.commentChar=';' commit -q --allow-empty
+# The leak is an old line in the diff that commit -v shows below its scissors.
+printf '%s\n' "$LEAK" > "$REPO/v.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "old" --no-verify; printf 'new\n' > "$REPO/v.md"; g -C "$REPO" add -A
+printf '#!/bin/sh\n{ echo "docs: v"; cat "$1"; } > "$1.n"; cat "$1.n" > "$1"\n' > "$ED"
+expect ok "commit-msg: the diff commit -v shows is not the message" -- -C "$REPO" -c core.editor="$ED" commit -q -v
+BR="$(g -C "$REPO" symbolic-ref --short HEAD)"; g -C "$REPO" checkout -q -b "$ID_USER/fix"
+T_EDITOR=: expect ok "commit-msg: amend with GIT_EDITOR=: is not blamed for git's template" -- -c core.editor=: -C "$REPO" commit -q --amend --allow-empty
+g -C "$REPO" checkout -q "$BR"
+
+printf '*.lock -diff\n*foo -diff\n' > "$REPO/.gitattributes"; printf '%s\n' "$LEAK" > "$REPO/p.lock"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "old" --no-verify
+g -C "$REPO" mv p.lock q.lock
+expect ok "pre-commit: renaming a file git calls binary adds nothing" -- -C "$REPO" commit -q -m "docs: mv"
+g -C "$REPO" mv .gitattributes attrs; printf '%s\n' "$LEAK" > "$REPO/r1.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "old" --no-verify; g -C "$REPO" mv r1.md r2.md
+expect ok "pre-commit: a rename adds nothing with diff.renames off" -- -C "$REPO" -c diff.renames=false commit -q -m "docs: mv"
+g -C "$REPO" mv attrs .gitattributes; g -C "$REPO" commit -q -m "attrs" --no-verify
+printf 'clean\n' > "$REPO/1:foo"; g -C "$REPO" add -A
+expect ok "pre-commit: a file named 1:foo can be read" -- -C "$REPO" commit -q -m "docs: colon"
+printf 'plain\n' > "$REPO/nul.md"; printf 'a\n' > "$REPO/c.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "c" --no-verify; g -C "$REPO" checkout -q -b incoming
+printf '%s\n' "$LEAK" | tee "$REPO/in.lock" > "$REPO/in.md"; printf 'x\000y\n' > "$REPO/nul.md"; printf 'b\n' > "$REPO/c.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "in" --no-verify
+g -C "$REPO" checkout -q "$BR"; printf 'd\n' > "$REPO/c.md"; g -C "$REPO" commit -qam "d" --no-verify; g -C "$REPO" merge -q incoming > /dev/null 2>&1; printf 'e\n' > "$REPO/c.md"; g -C "$REPO" add -A
+printf 'plain\nat %s/new\n' "$HOME_T" > "$REPO/nul.md"; g -C "$REPO" add -A
+expect blocked "pre-commit: also where the other branch's version is binary" -- -C "$REPO" commit -q -m "docs: merge"
+printf 'plain\n' > "$REPO/nul.md"
+printf 'at %s/new\n' "$HOME_T" >> "$REPO/in.md"; g -C "$REPO" add -A
+expect blocked "pre-commit: a line the merge itself adds is judged" -- -C "$REPO" commit -q -m "docs: merge"
+printf '%s\n' "$LEAK" > "$REPO/in.md"; g -C "$REPO" add -A
+expect ok "pre-commit: finishing a merge is not blamed for the other branch's file" -- -C "$REPO" commit -q -m "docs: merge"
+
 # Pre-push cases commit past the hooks, then push. drop: back to the remote's tip.
 drop() { g -C "$REPO" reset -q --hard "@{upstream}"; }
 g -C "$REPO" checkout -q -B gaps; printf 'one\n' > "$REPO/m.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "base" --no-verify
@@ -269,6 +310,14 @@ expect blocked "pre-push: a binary-looking file only a merge adds is judged" -- 
 drop
 g -C "$REPO" tag -a leaky -m "built at /home/$ID_USER/x"
 expect blocked "pre-push: an annotated tag's message is judged" -- -C "$REPO" push -q origin leaky
+g -C "$REPO" tag -a outer -m "clean" leaky
+expect blocked "pre-push: a tag of a tag is judged" -- -C "$REPO" push -q origin outer
+g -C "$REPO" tag blobtag "$(printf '%s\n' "$LEAK" | g -C "$REPO" hash-object -w --stdin)"
+expect blocked "pre-push: a tag on a bare file is judged" -- -C "$REPO" push -q origin blobtag
+printf '%s\n' "$LEAK" > "$REPO/f.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "leak" --no-verify; printf 'gone\n' > "$REPO/m2.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "m2" --no-verify
+SHA="$(g -C "$REPO" rev-parse HEAD:m2.md)"; mv "$REPO/.git/objects/${SHA%"${SHA#??}"}/${SHA#??}" "$WORK/kept"
+expect blocked "pre-push: a damaged history is refused, not half read" -- -C "$REPO" push -q origin gaps
+mv "$WORK/kept" "$REPO/.git/objects/${SHA%"${SHA#??}"}/${SHA#??}"; drop
 g -C "$REPO" tag -a clean -m "a clean tag"
 expect ok "pre-push: a clean annotated tag passes" -- -C "$REPO" push -q origin clean
 git clone -q -b gaps "$ORIGIN" "$WORK/other"

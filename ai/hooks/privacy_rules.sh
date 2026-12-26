@@ -175,7 +175,8 @@ privacy_decode() {
         cat "$raw.text"
     else
         tr -c '[:print:]' '\n' < "$raw.text" > "$raw.runs" || return 1
-        [ -z "$names" ] || grep -aiF -- "$names" "$raw.runs"
+        # a name may hold a non-ASCII letter, so its bytes stay in this search
+        [ -z "$names" ] || tr -c '[:print:]\200-\377' '\n' < "$raw.text" | grep -aiF -- "$names"
         grep -aE -- "$PRIVACY_SECRET_SHAPES" "$raw.runs"
         return 0
     fi
@@ -194,42 +195,62 @@ privacy_blob_text() (
     names="$({ privacy_identity_tokens "$ctx"; [ -z "${HOME:-}" ] || printf '%s\n' "/home/${HOME##*/}" "/Users/${HOME##*/}"; } | awk 'length($0) >= 5')"
     while IFS= read -r -d '' rec; do
         case "$rec" in
-            "-	-	"*) name="${rec#-	-	}" ;;
-            *"	"*) continue ;;
+            *"	"*) name="${rec#*	*	}"; was="$name" ;;
             *) rev="${rec%% *}"; continue ;;
         esac
+        # a rename: no name in the record, then the old and the new one
+        [ -n "$name" ] || { IFS= read -r -d '' was; IFS= read -r -d '' name; }
+        case "$rec" in "-	-	"*) ;; *) continue ;; esac
         if [ -z "$tmp" ]; then
             tmp="$(mktemp -d "${TMPDIR:-/tmp}/privacy_blob.XXXXXX" 2>/dev/null)" || { tmp=""; printf '%s%s\n' "$PRIVACY_UNREAD" "$name"; continue; }
         fi
         : > "$tmp/before"
-        if [ -n "$rev" ]; then parents="$(git -C "$ctx" rev-parse "$rev^@" 2>/dev/null)"; else parents=HEAD; fi
+        if [ -n "$rev" ]; then parents="$(git -C "$ctx" rev-parse "$rev^@" 2>/dev/null)"; else parents="HEAD $(git -C "$ctx" rev-parse -q --verify MERGE_HEAD 2>/dev/null)"; fi
         for p in $parents; do
-            git -C "$ctx" cat-file blob "$p:$name" > "$tmp/old" 2>/dev/null && privacy_decode "$tmp/old" "$names" >> "$tmp/before"
+            for n in "$was" "$name"; do
+                git -C "$ctx" cat-file blob "$p:$n" > "$tmp/old" 2>/dev/null && privacy_decode "$tmp/old" "$names" >> "$tmp/before"
+                [ "$was" != "$name" ] || break
+            done
         done
-        if git -C "$ctx" cat-file blob "$rev:$name" > "$tmp/new" 2>/dev/null && privacy_decode "$tmp/new" "$names" > "$tmp/after"; then
+        if git -C "$ctx" cat-file blob "${rev:-:0}:$name" > "$tmp/new" 2>/dev/null && privacy_decode "$tmp/new" "$names" > "$tmp/after"; then
             awk 'FILENAME == ARGV[1] { had[$0]; next } !($0 in had)' "$tmp/before" "$tmp/after"
         else
             printf '%s%s\n' "$PRIVACY_UNREAD" "$name"
         fi
     done
+    exit 0
 )
 
 # privacy_staged_text <repo>: what a commit would add. T is a type change, a
 # symlink turned into a file for one.
-privacy_staged_text() {
-    git -C "$1" diff --cached -U0 --no-color --no-ext-diff --no-textconv --diff-filter=ACMRT 2>/dev/null | privacy_added_lines
-    git -C "$1" diff --cached --numstat -z --no-renames --no-ext-diff --no-textconv --diff-filter=ACMRT 2>/dev/null | privacy_blob_text "$1"
-}
+privacy_staged_text() (
+    set -o pipefail
+    git -C "$1" rev-parse --git-dir > /dev/null 2>&1 || exit 0
+    added() { git -C "$repo" -c diff.relative=false diff --cached -U0 -M --no-color --no-ext-diff --no-textconv --diff-filter=ACMRT "$@" 2>/dev/null | privacy_added_lines; }
+    repo="$1"
+    if git -C "$repo" rev-parse -q --verify MERGE_HEAD > /dev/null 2>&1; then
+        # Finishing a merge: a line counts when it is new to both branches.
+        # --text: their version may be one git calls binary and shows no lines of.
+        other="$(added --text MERGE_HEAD)" && added \
+            | { printf '%s\n\001\n' "$other"; cat; } | LC_ALL=C awk '!mine && $0 == "\001" { mine = 1; next } !mine { new[$0]; next } $0 in new'
+    else
+        added
+    fi || printf '%s%s\n' "$PRIVACY_UNREAD" "the staged changes"
+    git -C "$1" -c diff.relative=false diff --cached --numstat -z -M --no-ext-diff --no-textconv --diff-filter=ACMRT 2>/dev/null \
+        | privacy_blob_text "$1" || printf '%s%s\n' "$PRIVACY_UNREAD" "the staged files"
+)
 
 # privacy_outgoing_text <repo> <range...>: what pushing the range would publish.
-privacy_outgoing_text() {
-    local repo="$1"; shift
-    git -C "$repo" log -p --cc -U0 --no-color --no-ext-diff --no-textconv --format='%n%B' "$@" 2>/dev/null | privacy_added_lines
+privacy_outgoing_text() (
+    set -o pipefail
+    repo="$1"; shift
+    git -C "$repo" -c diff.relative=false log -p --cc -U0 -M --no-color --no-ext-diff --no-textconv --format='%n%B' "$@" 2>/dev/null \
+        | privacy_added_lines || printf '%s%s\n' "$PRIVACY_UNREAD" "the outgoing commits"
     git -C "$repo" rev-list "$@" 2>/dev/null \
-        | git -C "$repo" diff-tree --stdin -r -m --root --numstat -z --no-renames --no-ext-diff --no-textconv --diff-filter=ACMRT 2>/dev/null \
-        | privacy_blob_text "$repo"
+        | git -C "$repo" -c diff.relative=false diff-tree --stdin -r -m --root --numstat -z -M --no-ext-diff --no-textconv --diff-filter=ACMRT 2>/dev/null \
+        | privacy_blob_text "$repo" || printf '%s%s\n' "$PRIVACY_UNREAD" "the outgoing files"
     git -C "$repo" log --no-color --format='%B' "$@" 2>/dev/null
-}
+)
 
 # --- gitleaks ------------------------------------------------------------------
 privacy_gitleaks_enabled() {

@@ -126,6 +126,14 @@ BODY_DIR="$(mktemp -d)"
 printf 'at %s\n' "$ID_HOME/x" > "$BODY_DIR/body two.md"
 assert 2 "$(jq -n --arg c "gh pr create --title t --body-file \"$BODY_DIR/body two.md\"" --arg d "$BODY_DIR" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}')" "a quoted --body-file with a space is read"
 bash_in() { jq -n --arg c "$1" --arg d "$BODY_DIR" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}'; }
+cp "$BODY_DIR/body two.md" "$BODY_DIR/b1.md"; echo clean > "$BODY_DIR/c1.md"
+assert 2 "$(bash_in 'gh gist create b*.md')" "a gist file pattern is expanded"
+assert 2 "$(bash_in 'gh gist create b1.md; echo ok')" "a gist file before a semicolon is read"
+assert 2 "$(bash_in 'gh gist create b1.md && gh gist create c1.md')" "every gist of a command is read"
+assert 0 "$(bash_in 'gh gist create c*.md')" "a clean gist passes"
+assert 2 "$(bash_in 'gh pr create -t x --body-file b1.md; echo')" "a body file before a semicolon is read"
+git -C "$BODY_DIR" init -q; git -C "$BODY_DIR" config diff.relative true; mkdir "$BODY_DIR/sub"; printf 'x\000y\n' > "$BODY_DIR/sub/c.dat"; git -C "$BODY_DIR" add sub
+assert 0 "$(jq -n --arg d "$BODY_DIR/sub" '{tool_name:"Bash",tool_input:{command:"git commit -m x"},cwd:$d}')" "diff.relative does not make a file unreadable"
 assert 2 "$(bash_in 'gh gist create "body two.md"')" "a quoted gist file with a space is read"
 out="$(printf '%s' "$(pl_write "$TRACKED" "https:/""/Zq7Kp2Vx9Lm4:x-oauth-basic""@git.corp/x")" | PRIVACY_GUARD_LOG="$BODY_DIR/u.log" bash "$HOOK_DIR/privacy_guard.sh" 2>&1)" || true
 case "$out" in *Zq7Kp2*) echo "FAIL: a token in a URL's user part is shown"; FAIL=$((FAIL+1)) ;; *BLOCKED*) echo "PASS: a token in a URL's user part is refused and hidden"; PASS=$((PASS+1)) ;; *) echo "FAIL: a token in a URL's user part passes"; FAIL=$((FAIL+1)) ;; esac

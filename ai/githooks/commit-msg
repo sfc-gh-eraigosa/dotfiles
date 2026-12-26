@@ -4,9 +4,7 @@
 # The agent hook reads the message only when it is inline in the command;
 # `git commit -F file` and an editor session are invisible to it. Git hands
 # every message through here as a file, so this is the one place all forms
-# meet. Comment lines are dropped only where git drops them: from an editor's
-# text, unless commit.cleanup keeps them. git sets GIT_EDITOR=: for this hook
-# when no editor ran (-m, -F), and then it records those lines.
+# meet. Comment lines are dropped only where git drops them; see recorded().
 set -u
 # shellcheck disable=SC2154 # assigned inside the trap string
 trap '_hl_rc=$?; _hl_g="$(command -v gss || echo "${HOME:-}/opt/bin/gss")"; [ -x "$_hl_g" ] && "$_hl_g" hooks log commit-msg "$_hl_rc" </dev/null >/dev/null 2>&1' EXIT # one line per run in the hook-run log (gss hooks log); never changes the exit status
@@ -15,12 +13,46 @@ trap '_hl_rc=$?; _hl_g="$(command -v gss || echo "${HOME:-}/opt/bin/gss")"; [ -x
 privacy_hooks_load_rules "$0" || exit 1
 
 _pv_g="$(command -v gss || echo "${HOME:-}/opt/bin/gss")"; [ -x "$_pv_g" ] && "$_pv_g" provenance stamp "$1" </dev/null >/dev/null 2>&1 # provenance trailers on an assistant's commit, stamped before the check so it judges them too
-cleanup="$(git config commit.cleanup 2>/dev/null || true)"
-if [ "${GIT_EDITOR:-}" = ":" ] || [ "$cleanup" = whitespace ] || [ "$cleanup" = verbatim ]; then
-    msg="$(cat "$1" 2>/dev/null)"
-else
-    # Everything below the scissors line is git's own diff (commit -v).
-    msg="$(LC_ALL=C sed '/^# -* >8 -*$/,$d' "$1" 2>/dev/null | grep -aEv '^#' || true)"
-fi
+
+# recorded <file>: the message as git will record it. Which comment lines git
+# drops depends on commit.cleanup and on whether an editor ran; git sets
+# GIT_EDITOR=: for this hook when none did (-m, -F). (A --cleanup flag is not
+# visible here; pre-push judges the recorded message.)
+recorded() {
+    local mode char branch
+    mode="$(git config commit.cleanup 2>/dev/null || true)"
+    char="$(git config core.commentChar 2>/dev/null || true)"
+    case "$char" in ''|auto) char='#' ;; esac
+    branch="$(git symbolic-ref -q --short HEAD 2>/dev/null || true)"
+    case "$mode" in
+        whitespace|verbatim|strip) ;;
+        # with no editor, git reads scissors as whitespace: nothing is cut
+        scissors) [ "${GIT_EDITOR:-}" != ":" ] || mode=whitespace ;;
+        *) mode="strip"; [ "${GIT_EDITOR:-}" != ":" ] || mode=template ;;
+    esac
+    # template: no editor, so comments are kept, except the block git itself
+    # wrote (GIT_EDITOR=: git commit --amend): the last one, naming the branch.
+    LC_ALL=C awk -v mode="$mode" -v c="$char" -v branch="$branch" '
+        { line[NR] = $0; note[NR] = (substr($0, 1, length(c)) == c) }
+        END {
+            last = NR
+            # git cuts at the first scissors line in scissors mode, and for
+            # commit -v, whose own line is followed by two notes and the diff
+            # (empty when nothing changed). A pasted line can look the same, so
+            # the two notes are judged too: those of git own never name anyone.
+            for (i = NR; i > 0; i--) if (line[i] == c " ------------------------ >8 ------------------------") {
+                first = i
+                if (note[i+1] && note[i+2] && (i + 2 >= NR || line[i+3] ~ /^diff /)) { verbose = 1; print line[i+1]; print line[i+2] }
+            }
+            if (first && (mode == "scissors" || verbose)) last = first - 1
+            own = last + 1
+            if (mode == "template" && branch != "") {
+                for (i = last; i > 0 && note[i]; i--) if (substr(line[i], length(line[i]) - length(branch)) == " " branch) seen = 1
+                if (seen) own = i + 1
+            }
+            for (i = 1; i <= last; i++) if (!(note[i] && (mode == "strip" || i >= own))) print line[i]
+        }' "$1"
+}
+msg="$(recorded "$1")" || { echo "privacy git hook: could not read the commit message; refusing to guess" >&2; exit 1; }
 privacy_hooks_judge commit-msg "$msg"
 privacy_hooks_chain commit-msg "$@"

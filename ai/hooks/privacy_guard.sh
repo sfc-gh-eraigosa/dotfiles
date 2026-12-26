@@ -67,7 +67,7 @@ deny() {
     local category="$1" snippet="$2" log
     printf 'BLOCKED by privacy_guard: %s. Offending text: %s. Do not write local identity or secrets into committed/published content. Use a variable or placeholder instead: $HOME / ~ / ${USER} / <user> / <host> / <email> / <REDACTED>.\n' "$category" "$snippet" >&2
     log="${PRIVACY_GUARD_LOG:-${XDG_STATE_HOME:-$HOME/.local/state}/privacy_guard/blocks.log}"
-    { umask 077; mkdir -p "$(dirname "$log")" && touch "$log" && chmod 600 "$log" && printf '%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${TOOL_NAME:-?}" "$category" "$snippet" >> "$log"; } 2>/dev/null || true
+    { umask 077; mkdir -p "$(dirname "$log")" && touch "$log" && { [ ! -f "$log" ] || chmod 600 "$log"; } && printf '%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${TOOL_NAME:-?}" "$category" "$snippet" >> "$log"; } 2>/dev/null || true
     # Legacy-Gemini dialect expects JSON on stdout for a deny with exit 0; we
     # exit 2 for both dialects, and stderr carries the reason.
     exit 2
@@ -111,6 +111,7 @@ staged_additions() { privacy_staged_text "$1"; }
 outgoing() {
     local repo="$1" range remote
     git -C "$repo" rev-parse --is-inside-work-tree > /dev/null 2>&1 || return 0
+    git -C "$repo" rev-parse -q --verify HEAD > /dev/null 2>&1 || return 0   # nothing to push yet
     if git -C "$repo" rev-parse --abbrev-ref '@{upstream}' > /dev/null 2>&1; then
         # Another remote having a commit does not make it published on this one.
         remote="$(git -C "$repo" config "branch.$(git -C "$repo" symbolic-ref -q --short HEAD).remote" 2>/dev/null || true)"
@@ -135,9 +136,24 @@ file_content() {
 # flag_files <cmd> <flag-ERE>: the file arguments of flags like --body-file F,
 # --body-file=F, -F F.
 # Quoted names count too. One name per line; read them with `while read`.
-flag_files() { printf '%s' "$1" | grep -Eo -- "$2[= ]+(\"[^\"]+\"|'[^']+'|[^[:space:]\"']+)" | sed -E "s/^$2[= ]+//; s/^[\"'](.*)[\"']\$/\1/"; }
+flag_files() { printf '%s' "$1" | grep -Eo -- "$2[= ]+(\"[^\"]+\"|'[^']+'|[^[:space:]\"';&|<>)]+)" | sed -E "s/^$2[= ]+//; s/^[\"'](.*)[\"']\$/\1/"; }
 # flag_texts <cmd> <flag-ERE>: what those files hold.
 flag_texts() { local f; flag_files "$1" "$2" | while IFS= read -r f; do file_content "$f"; echo; done; }
+
+# gist_texts <cmd>: what the files of every `gh gist create` in it hold. A
+# pattern (notes/*.md) stands for the files it matches.
+gist_texts() {
+    local f g
+    printf '%s\n' "$1" | tr ';&|' '\n\n\n' | grep -E 'gh[[:space:]]+gist[[:space:]]+create' | sed -E 's/.*gh[[:space:]]+gist[[:space:]]+create//' \
+        | grep -Eo "\"[^\"]+\"|'[^']+'|[^[:space:]\"'<>)]+" | sed -E "s/^[\"'](.*)[\"']\$/\1/" | grep -v '^-' \
+        | while IFS= read -r f; do
+            file_content "$f"; echo
+            case "$f" in *[*?[]*)
+                case "$f" in /*|"~"*|\$*) ;; *) f="${CWD:-.}/$f" ;; esac
+                compgen -G "$f" | while IFS= read -r g; do file_content "$g"; echo; done ;;
+            esac
+        done
+}
 
 # write_targets <cmd>: paths the command writes to by redirection/heredoc,
 # tee, sed -i, or an interpreter one-liner.
@@ -199,8 +215,7 @@ $(outgoing "$CWD")"
 $(flag_texts "$CMD" '(--body-file|--notes-file|-F)')"
             if printf '%s' "$CMD" | grep -Eq 'gh[[:space:]]+gist[[:space:]]+create'; then
                 TEXT="$TEXT
-$(printf '%s' "$CMD" | sed -E 's/.*gh[[:space:]]+gist[[:space:]]+create//' | grep -Eo "\"[^\"]+\"|'[^']+'|[^[:space:]\"']+" \
-    | sed -E "s/^[\"'](.*)[\"']\$/\1/" | grep -v '^-' | while IFS= read -r f; do file_content "$f"; echo; done)"
+$(gist_texts "$CMD")"
             fi
         fi
         [ -n "$TEXT" ] || allow ;;

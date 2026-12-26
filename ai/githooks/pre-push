@@ -35,8 +35,21 @@ while read -r _lref lsha _rref rsha; do
     outgoing="$outgoing
 $(privacy_outgoing_text . $range)"
     # An annotated tag carries a message of its own (its header lines are dropped).
-    [ "$(git cat-file -t "$lsha" 2>/dev/null)" != tag ] || outgoing="$outgoing
-$(git cat-file tag "$lsha" | sed '1,/^$/d')"
+    # A tag may point at another tag.
+    obj="$lsha"
+    while [ "$(git cat-file -t "$obj" 2>/dev/null)" = tag ]; do
+        outgoing="$outgoing
+$(git cat-file tag "$obj" | sed '1,/^$/d')"
+        obj="$(git cat-file tag "$obj" | sed -n '1s/^object //p')"
+    done
+    # Or straight at a file, which no commit range covers.
+    case "$(git cat-file -t "$obj" 2>/dev/null)" in
+        commit) ;;
+        blob) outgoing="$outgoing
+$(git cat-file blob "$obj" | tr -d '\000')" ;;
+        *) outgoing="$outgoing
+${PRIVACY_UNREAD}the pushed object $obj" ;;
+    esac
 done
 
 privacy_hooks_judge pre-push "$outgoing"
