@@ -66,7 +66,8 @@ privacy_hooks_chain() {
 # privacy_hooks_added_lines: the ADDED lines of a unified diff on stdin, '+'
 # stripped, file headers dropped. Only additions are judged: a leak already
 # in history is not this change's doing, and judging it would block every
-# later commit to the file.
+# later commit to the file. -a: without it grep stops at the first NUL or
+# invalid UTF-8 byte, and everything after it would go unjudged.
 privacy_hooks_added_lines() {
-    grep -E '^\+' | grep -Ev '^\+\+\+ ' | cut -c2-
+    grep -aE '^\+' | grep -aEv '^\+\+\+ ' | cut -c2-
 }
