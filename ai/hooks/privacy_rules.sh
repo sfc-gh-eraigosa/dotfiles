@@ -198,6 +198,10 @@ privacy_timing() {
 privacy_scan() {
     local text="$1" ctx="${2:-$PWD}"
     [ -n "$text" ] || return 0
+    # Judge bytes, not characters: in a UTF-8 locale a class such as
+    # [^A-Za-z0-9] never matches an invalid byte, so a leak right beside one
+    # would pass, and BSD sed stops at it.
+    local -x LC_ALL=C
 
     # Trailers ("Signed-off-by: Name <addr>", "Co-authored-by: …") are where git
     # identity is SUPPOSED to appear, and the author field already publishes the
@@ -210,7 +214,9 @@ privacy_scan() {
     local gitmail
     gitmail="$(git -C "$ctx" config user.email 2>/dev/null || true)"
     if [ -n "$gitmail" ]; then
-        text="$(printf '%s\n' "$text" | sed -E "s|[A-Za-z][A-Za-z-]*-[Bb][Yy]:[[:space:]]*[^<>/:@]*<$(privacy_escape "$gitmail")>||g")"
+        local stripped
+        # A failed sed must never leave less to judge than there was.
+        stripped="$(printf '%s\n' "$text" | sed -E "s|[A-Za-z][A-Za-z-]*-[Bb][Yy]:[[:space:]]*[^<>/:@]*<$(privacy_escape "$gitmail")>||g")" && text="$stripped"
         [ -n "$(printf '%s' "$text" | tr -d '[:space:]')" ] || return 0
     fi
 

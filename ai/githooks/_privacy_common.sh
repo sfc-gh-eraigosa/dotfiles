@@ -69,5 +69,5 @@ privacy_hooks_chain() {
 # later commit to the file. -a: without it grep stops at the first NUL or
 # invalid UTF-8 byte, and everything after it would go unjudged.
 privacy_hooks_added_lines() {
-    grep -aE '^\+' | grep -aEv '^\+\+\+ ' | cut -c2-
+    LC_ALL=C grep -aE '^\+' | LC_ALL=C grep -aEv '^\+\+\+ ' | LC_ALL=C cut -c2-
 }
