@@ -338,22 +338,27 @@ EOF
 
     # Heuristic: password|secret|token|api_key|access_key = <real value>,
     # excluding variables ($X, ${X}), placeholders (<...>, %...%) and masks.
-    # The value is counted in characters, not bytes (UTF-8 continuation bytes
+    # In valid UTF-8 the value is counted in characters (continuation bytes
     # don't count), so a short non-ASCII word is not taken for a credential.
-    local cont=$'\x80-\xbf'
-    local key='(password|passwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)'
-    local assign="${key}[\"']?[[:space:]]*[:=][[:space:]]*[\"']?[$cont]*([^[:space:]\"'<\$%*$cont][$cont]*){6,}"
+    # Any other text is counted in bytes: there those bytes are characters.
+    local key='([Cc][Ll][Ii][Ee][Nn][Tt][_-]?[Ss][Ee][Cc][Rr][Ee][Tt]|[Aa][Cc][Cc][Ee][Ss][Ss][_-]?[Kk][Ee][Yy]|[Aa][Pp][Ii][_-]?[Kk][Ee][Yy]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Ww][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Tt][Oo][Kk][Ee][Nn])'
+    local cont='' value="[^[:space:]\"'<\$%*]{6,}"
+    if printf '%s' "$text" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
+        cont=$'\x80-\xbf'
+        value="([^[:space:]\"'<\$%*$cont][$cont]*){6,}"
+    fi
+    local assign="${key}[\"']?[[:space:]]*[:=][[:space:]]*[\"']?$value"
     # One exact phrase is prose, not a credential: the health address /readyz
-    # after a lone keyword (operator, 2026-12-26). It is cut out before the
-    # match, and only when a space, a quote or the line's end follows it, so
-    # nothing longer, different or attached to another value is exempt.
-    # EVERY match is then judged, and again in the pieces between ; & and , so
-    # that a placeholder never hides a real value after it.
+    # after a lone "token" (operator, 2026-12-26). It is cut out before the
+    # match, and only when a space or the line's end follows it, so nothing
+    # longer, different or attached to another value is exempt.
     local prose cand
-    prose="$(printf '%s\n' "$text" | sed -E "s#(^|[[:space:]])[Tt][Oo][Kk][Ee][Nn]:[[:space:]]*/readyz([[:space:]\"']|\$)#\1\2#g")" || prose="$text"
-    cand="$(printf '%s' "$prose" | grep -aEio -- "$assign")"
-    cand="$(printf '%s\n' "$cand" "$(printf '%s' "$cand" | tr ';&,' '[\n*]' | grep -aEio -- "$assign")" \
-        | grep -aEiv '^$|(redact|changeme|example|your[-_]|placeholder|xxxx+|\*\*\*|<.+>|\$\{?[A-Za-z_])' | head -n1)"
+    prose="$(printf '%s\n' "$text" | sed -E "s#(^|[[:space:]])[Tt][Oo][Kk][Ee][Nn]:[[:space:]]*/readyz([[:space:]]|\$)#\1\2#g")" || prose="$text"
+    # EVERY match is judged, and once more with a line break before each
+    # keyword, so that a placeholder never hides a real value after it.
+    cand="$({ printf '%s\n' "$prose"; printf '%s\n' "$prose" | sed -E "s#$key#\\
+\1#g"; } | grep -aEo -- "$assign" \
+        | grep -aEiv '(redact|changeme|example|your[-_]|placeholder|xxxx+|\*\*\*|<.+>|\$\{?[A-Za-z_])' | head -n1)"
     if [ -n "$cand" ]; then
         privacy_found "Possible hard-coded credential assignment (reference a variable or secret store)" "$cand"
         return 2
