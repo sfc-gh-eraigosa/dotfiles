@@ -109,10 +109,13 @@ staged_additions() { privacy_staged_text "$1"; }
 # outgoing <repo>: the commits a push would publish — those the upstream lacks,
 # or (no upstream yet) those no remote has at all.
 outgoing() {
-    local repo="$1" range
+    local repo="$1" range remote
     git -C "$repo" rev-parse --is-inside-work-tree > /dev/null 2>&1 || return 0
     if git -C "$repo" rev-parse --abbrev-ref '@{upstream}' > /dev/null 2>&1; then
-        range='@{upstream}..HEAD --not --remotes'
+        # Another remote having a commit does not make it published on this one.
+        remote="$(git -C "$repo" config "branch.$(git -C "$repo" symbolic-ref -q --short HEAD).remote" 2>/dev/null || true)"
+        range='@{upstream}..HEAD'
+        case "$remote" in ''|.) ;; *) range="$range --not --remotes=$remote" ;; esac
     else
         range='HEAD --not --remotes'
     fi
@@ -124,7 +127,7 @@ outgoing() {
 # cwd when one is known).
 file_content() {
     local p="$1"
-    case "$p" in "~"*) p="$HOME${p#"~"}" ;; esac
+    case "$p" in "~"*) p="$HOME${p#"~"}" ;; "\$HOME/"*) p="$HOME/${p#*/}" ;; "\${HOME}/"*) p="$HOME/${p#*/}" ;; esac
     case "$p" in /*) ;; *) [ -n "$CWD" ] && p="$CWD/$p" ;; esac
     [ -r "$p" ] && cat "$p"
 }
@@ -195,8 +198,9 @@ $(outgoing "$CWD")"
             TEXT="$TEXT
 $(flag_texts "$CMD" '(--body-file|--notes-file|-F)')"
             if printf '%s' "$CMD" | grep -Eq 'gh[[:space:]]+gist[[:space:]]+create'; then
-                for f in $(printf '%s' "$CMD" | sed -E 's/.*gh[[:space:]]+gist[[:space:]]+create//' | tr ' ' '\n' | grep -Ev '^(-|$)'); do TEXT="$TEXT
-$(file_content "$f")"; done
+                TEXT="$TEXT
+$(printf '%s' "$CMD" | sed -E 's/.*gh[[:space:]]+gist[[:space:]]+create//' | grep -Eo "\"[^\"]+\"|'[^']+'|[^[:space:]\"']+" \
+    | sed -E "s/^[\"'](.*)[\"']\$/\1/" | grep -v '^-' | while IFS= read -r f; do file_content "$f"; echo; done)"
             fi
         fi
         [ -n "$TEXT" ] || allow ;;

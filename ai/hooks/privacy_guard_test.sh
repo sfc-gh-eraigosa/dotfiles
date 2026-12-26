@@ -125,6 +125,10 @@ assert 2 "$(pl_write "$TRACKED" "postgres://a:changeme@db/x postgres://a:hunter2
 BODY_DIR="$(mktemp -d)"
 printf 'at %s\n' "$ID_HOME/x" > "$BODY_DIR/body two.md"
 assert 2 "$(jq -n --arg c "gh pr create --title t --body-file \"$BODY_DIR/body two.md\"" --arg d "$BODY_DIR" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}')" "a quoted --body-file with a space is read"
+bash_in() { jq -n --arg c "$1" --arg d "$BODY_DIR" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}'; }
+assert 2 "$(bash_in 'gh gist create "body two.md"')" "a quoted gist file with a space is read"
+out="$(printf '%s' "$(pl_write "$TRACKED" "https:/""/Zq7Kp2Vx9Lm4:x-oauth-basic""@git.corp/x")" | PRIVACY_GUARD_LOG="$BODY_DIR/u.log" bash "$HOOK_DIR/privacy_guard.sh" 2>&1)" || true
+case "$out" in *Zq7Kp2*) echo "FAIL: a token in a URL's user part is shown"; FAIL=$((FAIL+1)) ;; *BLOCKED*) echo "PASS: a token in a URL's user part is refused and hidden"; PASS=$((PASS+1)) ;; *) echo "FAIL: a token in a URL's user part passes"; FAIL=$((FAIL+1)) ;; esac
 # The refused value itself is neither logged nor shown.
 SECRET_LOG="$BODY_DIR/masked.log"
 out="$(printf '%s' "$(pl_write "$TRACKED" "pass""word=hunter2SuperSecret")" | PRIVACY_GUARD_LOG="$SECRET_LOG" bash "$HOOK_DIR/privacy_guard.sh" 2>&1)" || true

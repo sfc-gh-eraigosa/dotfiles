@@ -34,6 +34,9 @@ while read -r _lref lsha _rref rsha; do
     # shellcheck disable=SC2086  # range is deliberately word-split
     outgoing="$outgoing
 $(privacy_outgoing_text . $range)"
+    # An annotated tag carries a message of its own (its header lines are dropped).
+    [ "$(git cat-file -t "$lsha" 2>/dev/null)" != tag ] || outgoing="$outgoing
+$(git cat-file tag "$lsha" | sed '1,/^$/d')"
 done
 
 privacy_hooks_judge pre-push "$outgoing"

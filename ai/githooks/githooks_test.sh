@@ -227,6 +227,29 @@ g -C "$REPO" reset -q --hard
 
 expect blocked "commit-msg: a # line given with -m is judged" -- -C "$REPO" commit -q --allow-empty -m "docs: x" -m "# seen at /home/$ID_USER/x"
 
+ED="$WORK/editor"; printf '#!/bin/sh\nprintf "docs: note\\n# seen at /home/%s/x\\n# Auf Branch %s\\n" > "$1"\n' "$ID_USER" "$ID_USER" > "$ED"; chmod +x "$ED"
+expect ok "commit-msg: comment lines of an editor's text are git's to drop" -- -C "$REPO" -c core.editor="$ED" commit -q --allow-empty
+expect blocked "commit-msg: unless commit.cleanup keeps them" -- -C "$REPO" -c core.editor="$ED" -c commit.cleanup=whitespace commit -q --allow-empty
+expect blocked "commit-msg: the template's hint inside -m excuses nothing" -- -C "$REPO" commit -q --allow-empty -m "docs: x" -m "# Please enter the commit message" -m "# seen at /home/$ID_USER/x"
+
+printf 'x\000y\n%s\n' "$LEAK" > "$REPO/q\"t	b.md"; g -C "$REPO" add -A
+expect blocked "pre-commit: a quote and a tab in the name hide nothing" -- -C "$REPO" commit -q -m "docs: gap"
+if env -i PATH="$PATH" HOME="$HOME_T" USER="$ID_USER" HOSTNAME="$ID_HOST" GIT_CONFIG_GLOBAL="$HOME_T/.gitconfig" PRIVACY_GUARD_GITLEAKS=0 TMPDIR="$WORK/absent" git -C "$REPO" -c core.hooksPath="$HERE" commit -q -m "docs: gap" >/dev/null 2>&1; then echo "FAIL: pre-commit: passes when a file can't be read"; FAIL=$((FAIL+1)); else echo "PASS: pre-commit: refuses when a file can't be read"; PASS=$((PASS+1)); fi
+g -C "$REPO" reset -q --hard
+
+printf '*.lock -diff\n' > "$REPO/.gitattributes"; printf '%s\n' "$LEAK" > "$REPO/a.lock"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "old" --no-verify
+printf 'one more\n' >> "$REPO/a.lock"; g -C "$REPO" add -A
+expect ok "pre-commit: old text in a file marked -diff is not this change's doing" -- -C "$REPO" commit -q -m "docs: lock"
+printf 'and %s\n' "$LEAK" >> "$REPO/a.lock"; g -C "$REPO" add -A
+expect blocked "pre-commit: a new line in it is" -- -C "$REPO" commit -q -m "docs: lock"
+g -C "$REPO" reset -q --hard
+
+KEYISH="AKIA""ABCDEFGHIJKLMNOP"
+{ head -c 30000 /dev/urandom; printf '\n%s\n' "$KEYISH"; head -c 30000 /dev/urandom; } > "$REPO/store.bin"; gap blocked "a key inside binary data is found" store.bin
+head -c 8000000 /dev/urandom > "$REPO/big.bin"; g -C "$REPO" add -A
+if env -i PATH="$PATH" HOME="/home/bob" USER=bob HOSTNAME=bobs-box GIT_CONFIG_GLOBAL="$HOME_T/.gitconfig" PRIVACY_GUARD_GITLEAKS=0 PRIVACY_GUARD_TIMING_LOG="$WORK/t.log" XDG_STATE_HOME="$WORK/state" git -C "$REPO" -c core.hooksPath="$HERE" commit -q -m "docs: big" >/dev/null 2>&1; then echo "PASS: pre-commit: a three-letter login does not match random bytes"; PASS=$((PASS+1)); else echo "FAIL: pre-commit: a three-letter login matches random bytes"; FAIL=$((FAIL+1)); fi
+g -C "$REPO" reset -q --hard
+
 # Pre-push cases commit past the hooks, then push. drop: back to the remote's tip.
 drop() { g -C "$REPO" reset -q --hard "@{upstream}"; }
 g -C "$REPO" checkout -q -B gaps; printf 'one\n' > "$REPO/m.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "base" --no-verify
@@ -240,6 +263,14 @@ g -C "$REPO" checkout -q gaps; printf 'main\n' > "$REPO/m.md"; g -C "$REPO" comm
 g -C "$REPO" merge -q side > /dev/null 2>&1; printf '%s\n' "$LEAK" > "$REPO/m.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "merge" --no-verify
 expect blocked "pre-push: text only a merge commit adds is judged" -- -C "$REPO" push -q origin gaps
 drop
+g -C "$REPO" checkout -q -B side2; printf 's\n' > "$REPO/s2.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "side2" --no-verify
+g -C "$REPO" checkout -q gaps; g -C "$REPO" merge -q --no-ff --no-commit side2 > /dev/null 2>&1; printf 'x\000y\n%s\n' "$LEAK" > "$REPO/evil.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "merge2" --no-verify
+expect blocked "pre-push: a binary-looking file only a merge adds is judged" -- -C "$REPO" push -q origin gaps
+drop
+g -C "$REPO" tag -a leaky -m "built at /home/$ID_USER/x"
+expect blocked "pre-push: an annotated tag's message is judged" -- -C "$REPO" push -q origin leaky
+g -C "$REPO" tag -a clean -m "a clean tag"
+expect ok "pre-push: a clean annotated tag passes" -- -C "$REPO" push -q origin clean
 git clone -q -b gaps "$ORIGIN" "$WORK/other"
 ( cd "$WORK/other" && git -c user.name=o -c user.email=o -c core.hooksPath=/dev/null commit -q --allow-empty -m "elsewhere" && git -c core.hooksPath=/dev/null push -q origin gaps )
 printf '%s\n' "$LEAK" > "$REPO/f.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "forced" --no-verify

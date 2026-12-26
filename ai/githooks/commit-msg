@@ -4,8 +4,9 @@
 # The agent hook reads the message only when it is inline in the command;
 # `git commit -F file` and an editor session are invisible to it. Git hands
 # every message through here as a file, so this is the one place all forms
-# meet. Comment lines (#) are dropped only from an editor's template: git strips
-# them there, but records them from -m and -F.
+# meet. Comment lines are dropped only where git drops them: from an editor's
+# text, unless commit.cleanup keeps them. git sets GIT_EDITOR=: for this hook
+# when no editor ran (-m, -F), and then it records those lines.
 set -u
 # shellcheck disable=SC2154 # assigned inside the trap string
 trap '_hl_rc=$?; _hl_g="$(command -v gss || echo "${HOME:-}/opt/bin/gss")"; [ -x "$_hl_g" ] && "$_hl_g" hooks log commit-msg "$_hl_rc" </dev/null >/dev/null 2>&1' EXIT # one line per run in the hook-run log (gss hooks log); never changes the exit status
@@ -14,10 +15,12 @@ trap '_hl_rc=$?; _hl_g="$(command -v gss || echo "${HOME:-}/opt/bin/gss")"; [ -x
 privacy_hooks_load_rules "$0" || exit 1
 
 _pv_g="$(command -v gss || echo "${HOME:-}/opt/bin/gss")"; [ -x "$_pv_g" ] && "$_pv_g" provenance stamp "$1" </dev/null >/dev/null 2>&1 # provenance trailers on an assistant's commit, stamped before the check so it judges them too
-if grep -aq '^# Please enter the commit message' "$1" 2>/dev/null; then
-    msg="$(grep -aEv '^#' "$1" || true)"
-else
+cleanup="$(git config commit.cleanup 2>/dev/null || true)"
+if [ "${GIT_EDITOR:-}" = ":" ] || [ "$cleanup" = whitespace ] || [ "$cleanup" = verbatim ]; then
     msg="$(cat "$1" 2>/dev/null)"
+else
+    # Everything below the scissors line is git's own diff (commit -v).
+    msg="$(LC_ALL=C sed '/^# -* >8 -*$/,$d' "$1" 2>/dev/null | grep -aEv '^#' || true)"
 fi
 privacy_hooks_judge commit-msg "$msg"
 privacy_hooks_chain commit-msg "$@"
