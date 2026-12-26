@@ -67,7 +67,7 @@ deny() {
     local category="$1" snippet="$2" log
     printf 'BLOCKED by privacy_guard: %s. Offending text: %s. Do not write local identity or secrets into committed/published content. Use a variable or placeholder instead: $HOME / ~ / ${USER} / <user> / <host> / <email> / <REDACTED>.\n' "$category" "$snippet" >&2
     log="${PRIVACY_GUARD_LOG:-${XDG_STATE_HOME:-$HOME/.local/state}/privacy_guard/blocks.log}"
-    { mkdir -p "$(dirname "$log")" && printf '%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${TOOL_NAME:-?}" "$category" "$snippet" >> "$log"; } 2>/dev/null || true
+    { umask 077; mkdir -p "$(dirname "$log")" && touch "$log" && chmod 600 "$log" && printf '%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${TOOL_NAME:-?}" "$category" "$snippet" >> "$log"; } 2>/dev/null || true
     # Legacy-Gemini dialect expects JSON on stdout for a deny with exit 0; we
     # exit 2 for both dialects, and stderr carries the reason.
     exit 2
@@ -104,7 +104,7 @@ trackable() {
 }
 
 # staged_additions <repo>: the lines a `git commit` would record.
-staged_additions() { git -C "$1" diff --cached -U0 --no-color --diff-filter=ACMR 2>/dev/null | LC_ALL=C grep -aE '^\+' | LC_ALL=C grep -aEv '^\+\+\+ ' | LC_ALL=C cut -c2-; }
+staged_additions() { privacy_staged_text "$1"; }
 
 # outgoing <repo>: the commits a push would publish — those the upstream lacks,
 # or (no upstream yet) those no remote has at all.
@@ -112,14 +112,12 @@ outgoing() {
     local repo="$1" range
     git -C "$repo" rev-parse --is-inside-work-tree > /dev/null 2>&1 || return 0
     if git -C "$repo" rev-parse --abbrev-ref '@{upstream}' > /dev/null 2>&1; then
-        range='@{upstream}..HEAD'
+        range='@{upstream}..HEAD --not --remotes'
     else
         range='HEAD --not --remotes'
     fi
     # shellcheck disable=SC2086  # range is deliberately word-split
-    git -C "$repo" log -p -U0 --no-color --format='%n%B' $range 2>/dev/null | LC_ALL=C grep -aE '^\+' | LC_ALL=C grep -aEv '^\+\+\+ ' | LC_ALL=C cut -c2-
-    # shellcheck disable=SC2086
-    git -C "$repo" log --no-color --format='%B' $range 2>/dev/null
+    privacy_outgoing_text "$repo" $range
 }
 
 # file_content <path>: the content of a named file, if readable (relative to
@@ -133,7 +131,10 @@ file_content() {
 
 # flag_files <cmd> <flag-ERE>: the file arguments of flags like --body-file F,
 # --body-file=F, -F F.
-flag_files() { printf '%s' "$1" | grep -Eo -- "$2[= ]+[^[:space:]\"']+" | sed -E "s/^$2[= ]+//"; }
+# Quoted names count too. One name per line; read them with `while read`.
+flag_files() { printf '%s' "$1" | grep -Eo -- "$2[= ]+(\"[^\"]+\"|'[^']+'|[^[:space:]\"']+)" | sed -E "s/^$2[= ]+//; s/^[\"'](.*)[\"']\$/\1/"; }
+# flag_texts <cmd> <flag-ERE>: what those files hold.
+flag_texts() { local f; flag_files "$1" "$2" | while IFS= read -r f; do file_content "$f"; echo; done; }
 
 # write_targets <cmd>: paths the command writes to by redirection/heredoc,
 # tee, sed -i, or an interpreter one-liner.
@@ -184,15 +185,15 @@ EOF
             if printf '%s' "$CMD" | grep -Eq '(^|[^[:alnum:]_])git[[:space:]]+commit'; then
                 [ -n "$CWD" ] && TEXT="$TEXT
 $(staged_additions "$CWD")"
-                for f in $(flag_files "$CMD" '(-F|--file)'); do TEXT="$TEXT
-$(file_content "$f")"; done
+                TEXT="$TEXT
+$(flag_texts "$CMD" '(-F|--file)')"
             fi
             if printf '%s' "$CMD" | grep -Eq '(^|[^[:alnum:]_])(git[[:space:]]+push|gss[[:space:]]+(push|pr|sync|feature[[:space:]]+checkpoint))'; then
                 [ -n "$CWD" ] && TEXT="$TEXT
 $(outgoing "$CWD")"
             fi
-            for f in $(flag_files "$CMD" '(--body-file|--notes-file|-F)'); do TEXT="$TEXT
-$(file_content "$f")"; done
+            TEXT="$TEXT
+$(flag_texts "$CMD" '(--body-file|--notes-file|-F)')"
             if printf '%s' "$CMD" | grep -Eq 'gh[[:space:]]+gist[[:space:]]+create'; then
                 for f in $(printf '%s' "$CMD" | sed -E 's/.*gh[[:space:]]+gist[[:space:]]+create//' | tr ' ' '\n' | grep -Ev '^(-|$)'); do TEXT="$TEXT
 $(file_content "$f")"; done

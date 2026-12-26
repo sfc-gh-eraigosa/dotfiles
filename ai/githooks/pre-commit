@@ -12,6 +12,6 @@ trap '_hl_rc=$?; _hl_g="$(command -v gss || echo "${HOME:-}/opt/bin/gss")"; [ -x
 . "$(cd "$(dirname "$0")" && pwd)/_privacy_common.sh"
 privacy_hooks_load_rules "$0" || exit 1
 
-staged="$(git diff --cached -U0 --no-color --diff-filter=ACMR 2>/dev/null | privacy_hooks_added_lines)"
+staged="$(privacy_staged_text .)"
 privacy_hooks_judge pre-commit "$staged"
 privacy_hooks_chain pre-commit "$@"

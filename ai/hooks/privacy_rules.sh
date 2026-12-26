@@ -117,6 +117,72 @@ privacy_escape() { printf '%s' "$1" | sed 's/[][\.|$(){}?+*^]/\\&/g'; }
 # privacy_found <category> <snippet>: emit a finding. Callers `return 2`.
 privacy_found() { printf '%s\t%s\n' "$1" "$2"; }
 
+# privacy_mask <key ERE> <match>: the match with its value left out. A refused
+# secret must not live on in the block log or in a transcript.
+privacy_mask() { printf '%s' "$2" | sed -E "s#^($1).*#\\1(value hidden)#"; }
+
+# --- what git would record or publish --------------------------------------------
+# Shared by the git hooks and the agent hook, so both judge the same lines.
+
+# privacy_added_lines: the ADDED lines of a diff on stdin, without their '+'.
+# Only additions are judged: a leak already in history is not this change's
+# doing. Headers are told from content by position, so an added line that
+# itself begins with "++ " is kept. In a merge's combined diff (@@@) only lines
+# that no parent has count.
+privacy_added_lines() {
+    tr -d '\000' | LC_ALL=C awk '
+        /^diff /        { head = 1; next }
+        /^@@+ /         { head = 0; match($0, /^@+/); n = RLENGTH - 1; plus = substr("++++++++++++++++", 1, n); next }
+        !head && n && substr($0, 1, n) == plus { print substr($0, n + 1) }'
+}
+
+# privacy_blob_text <ctx>: git prints no diff for a file it calls binary (one
+# NUL byte near the start is enough). stdin: the output of --numstat with
+# "commit <sha>" lines between commits (none: the index). Prints the text of
+# such a file whole when it is text after all; from a real binary, only the
+# printable runs that name this person or machine, because random bytes look
+# like addresses now and then.
+privacy_blob_text() {
+    local ctx="$1" rev="" line path tmp toks all odd
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/privacy_blob.XXXXXX")" || return 1
+    toks="$(privacy_identity_tokens "$ctx")"
+    while IFS= read -r line; do
+        case "$line" in
+            "commit "*) rev="${line#commit }"; continue ;;
+            "-	-	"*) path="${line#-	-	}" ;;
+            *) continue ;;
+        esac
+        git -C "$ctx" cat-file blob "$rev:$path" > "$tmp/raw" 2>/dev/null || continue   # deleted, or a submodule
+        case "$(head -c 2 "$tmp/raw" | od -An -tx1 | tr -d ' \n')" in
+            fffe|feff) iconv -f UTF-16 -t UTF-8 "$tmp/raw" > "$tmp/text" 2>/dev/null || tr -d '\000' < "$tmp/raw" > "$tmp/text" ;;
+            *) tr -d '\000' < "$tmp/raw" > "$tmp/text" ;;
+        esac
+        all="$(wc -c < "$tmp/text")"
+        odd="$(LC_ALL=C tr -d '[:print:][:space:]' < "$tmp/text" | wc -c)"
+        if [ "$((odd * 10))" -le "$((all * 3))" ] || iconv -f UTF-8 -t UTF-8 "$tmp/text" > /dev/null 2>&1; then
+            cat "$tmp/text"; echo
+        elif [ -n "$toks" ]; then
+            LC_ALL=C tr -c '[:print:]' '\n' < "$tmp/text" | LC_ALL=C grep -aiF -- "$toks"
+        fi
+    done
+    rm -rf "$tmp"
+}
+
+# privacy_staged_text <repo>: what a commit would add. T is a type change, a
+# symlink turned into a file for one.
+privacy_staged_text() {
+    git -C "$1" diff --cached -U0 --no-color --no-ext-diff --no-textconv --diff-filter=ACMRT 2>/dev/null | privacy_added_lines
+    git -C "$1" -c core.quotePath=false diff --cached --numstat --no-renames --no-ext-diff --no-textconv --diff-filter=ACMRT 2>/dev/null | privacy_blob_text "$1"
+}
+
+# privacy_outgoing_text <repo> <range...>: what pushing the range would publish.
+privacy_outgoing_text() {
+    local repo="$1"; shift
+    git -C "$repo" log -p --cc -U0 --no-color --no-ext-diff --no-textconv --format='%n%B' "$@" 2>/dev/null | privacy_added_lines
+    git -C "$repo" -c core.quotePath=false log --numstat --no-renames --no-ext-diff --no-textconv --format='commit %H' "$@" 2>/dev/null | privacy_blob_text "$repo"
+    git -C "$repo" log --no-color --format='%B' "$@" 2>/dev/null
+}
+
 # --- gitleaks ------------------------------------------------------------------
 privacy_gitleaks_enabled() {
     [ "${PRIVACY_GUARD_GITLEAKS:-1}" != "0" ] || return 1
@@ -277,19 +343,18 @@ EOF
     # noreply) and a variable in the local-part slot ($USER@…, %USERNAME%@…).
     # Angle brackets are NOT a placeholder: "<bob@corp.example>" is an address.
     local mail='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
-    local addr local_part
-    addr="$(privacy_first "$text" "$mail")"
-    if [ -n "$addr" ]; then
-        local_part="$(printf '%s' "${addr%%@*}" | tr '[:upper:]' '[:lower:]')"
-        case "$local_part" in
-            user|you|me|name|test|example|noreply|no-reply|someone|admin|root|git|bot) ;;
-            *)
-                if ! privacy_allowed "$addr" && ! privacy_hit "$text" "[\$%{]$(privacy_escape "$addr")"; then
-                    privacy_found "An email address appears verbatim (use <email> or a role address)" "$addr"
-                    return 2
-                fi ;;
-        esac
-    fi
+    # EVERY address is judged: a placeholder must not hide a real one after it.
+    local addr
+    while IFS= read -r addr; do
+        [ -n "$addr" ] || continue
+        if ! privacy_allowed "$addr" && ! privacy_hit "$text" "[\$%{]$(privacy_escape "$addr")"; then
+            privacy_found "An email address appears verbatim (use <email> or a role address)" "$addr"
+            return 2
+        fi
+    done <<EOF
+$(printf '%s' "$text" | grep -aEio -- "$mail" | sort -u \
+    | grep -aEiv '^(user|you|me|name|test|example|noreply|no-reply|someone|admin|root|git|bot)@')
+EOF
 
     # Rule D — secrets. gitleaks first when available (the broad, maintained
     # ruleset), then our built-in high-confidence shapes as the floor.
@@ -330,9 +395,10 @@ EOF
     # variables in the password slot are fine.
     local urlcred='[a-z][a-z0-9+.-]*://[^/:@[:space:]]+:[^/@[:space:]]{3,}@'
     local cred
-    cred="$(privacy_first "$text" "$urlcred")"
-    if [ -n "$cred" ] && ! printf '%s' "$cred" | grep -aEiq '(redact|changeme|example|password|placeholder|xxx|\*\*\*|<|\$|%)'; then
-        privacy_found "A URL carries an inline password (reference a variable or secret store)" "$cred"
+    cred="$(printf '%s' "$text" | grep -aEio -- "$urlcred" \
+        | grep -aEiv '(redact|changeme|example|password|placeholder|xxx|\*\*\*|<|\$|%)' | head -n1)"
+    if [ -n "$cred" ]; then
+        privacy_found "A URL carries an inline password (reference a variable or secret store)" "$(privacy_mask '[^:]*://[^/:@]*:' "$cred")"
         return 2
     fi
 
@@ -360,7 +426,7 @@ EOF
 \1#g"; } | grep -aEo -- "$assign" \
         | grep -aEiv '(redact|changeme|example|your[-_]|placeholder|xxxx+|\*\*\*|<.+>|\$\{?[A-Za-z_])' | head -n1)"
     if [ -n "$cand" ]; then
-        privacy_found "Possible hard-coded credential assignment (reference a variable or secret store)" "$cand"
+        privacy_found "Possible hard-coded credential assignment (reference a variable or secret store)" "$(privacy_mask "${key}[\"']?[[:space:]]*[:=]" "$cand")"
         return 2
     fi
 

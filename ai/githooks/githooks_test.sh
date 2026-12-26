@@ -198,5 +198,62 @@ if [ "$rc" -eq 0 ]; then echo "PASS: PRIVACY_GUARD_SKIP=1 is an explicit, loud b
 else echo "FAIL: PRIVACY_GUARD_SKIP=1 bypass (exit $rc) :: $out"; FAIL=$((FAIL+1)); fi
 
 echo "----"
+
+# --- what a diff does not show as plain added lines ---------------------------
+LEAK="config lives at /home/$ID_USER/.ssh"
+# gap <ok|blocked> <label> <file>: stage the file, try to commit it, clean up.
+gap() {
+    g -C "$REPO" add -A
+    expect "$1" "pre-commit: $2" -- -C "$REPO" commit -q -m "docs: gap"
+    g -C "$REPO" reset -q; g -C "$REPO" checkout -q -- . ; rm -f "$REPO/$3"
+}
+printf 'x\000y\n%s\n' "$LEAK" > "$REPO/early.md";                 gap blocked "a NUL near the start does not hide the text" early.md
+printf 'x\000y\nnothing private\n' > "$REPO/early.md";            gap ok "a clean file git calls binary passes" early.md
+printf 'x\000y\n%s\n' "$LEAK" > "$REPO/a b é.md";                 gap blocked "nor does a name with a space and an accent" "a b é.md"
+printf '%s\n' "$LEAK" | iconv -f UTF-8 -t UTF-16 > "$REPO/u16.txt"; gap blocked "a UTF-16 file is read" u16.txt
+printf '++ %s\n' "$LEAK" > "$REPO/trace.md";                      gap blocked "an added line that begins with ++ is judged" trace.md
+head -c 60000 /dev/urandom > "$REPO/pic.bin";                      gap ok "random binary data passes" pic.bin
+{ head -c 30000 /dev/urandom; printf '\n%s\n' "$LEAK"; head -c 30000 /dev/urandom; } > "$REPO/pic.bin"; gap blocked "a home path inside binary data is found" pic.bin
+
+printf '%s\n' "$LEAK" > "$REPO/ext.md"; g -C "$REPO" add ext.md
+g -C "$REPO" config diff.external true
+expect blocked "pre-commit: an external diff tool does not blind the hook" -- -C "$REPO" commit -q -m "docs: ext"
+g -C "$REPO" config --unset diff.external; g -C "$REPO" reset -q; rm -f "$REPO/ext.md"
+
+ln -s README.md "$REPO/link.md"; g -C "$REPO" add link.md; g -C "$REPO" commit -q -m "a link" --no-verify
+rm "$REPO/link.md"; printf '%s\n' "$LEAK" > "$REPO/link.md"; g -C "$REPO" add link.md
+expect blocked "pre-commit: a symlink turned into a file is judged" -- -C "$REPO" commit -q -m "docs: type"
+g -C "$REPO" reset -q --hard
+
+expect blocked "commit-msg: a # line given with -m is judged" -- -C "$REPO" commit -q --allow-empty -m "docs: x" -m "# seen at /home/$ID_USER/x"
+
+# Pre-push cases commit past the hooks, then push. drop: back to the remote's tip.
+drop() { g -C "$REPO" reset -q --hard "@{upstream}"; }
+g -C "$REPO" checkout -q -B gaps; printf 'one\n' > "$REPO/m.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "base" --no-verify
+g -C "$REPO" push -q -u origin gaps --no-verify
+printf 'x\000y\n%s\n' "$LEAK" > "$REPO/early.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "one" --no-verify
+g -C "$REPO" rm -q early.md; g -C "$REPO" commit -q -m "two" --no-verify
+expect blocked "pre-push: a binary-looking file added and removed again is judged" -- -C "$REPO" push -q origin gaps
+drop
+g -C "$REPO" checkout -q -b side; printf 'side\n' > "$REPO/m.md"; g -C "$REPO" commit -qam "side" --no-verify
+g -C "$REPO" checkout -q gaps; printf 'main\n' > "$REPO/m.md"; g -C "$REPO" commit -qam "main side" --no-verify
+g -C "$REPO" merge -q side > /dev/null 2>&1; printf '%s\n' "$LEAK" > "$REPO/m.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "merge" --no-verify
+expect blocked "pre-push: text only a merge commit adds is judged" -- -C "$REPO" push -q origin gaps
+drop
+git clone -q -b gaps "$ORIGIN" "$WORK/other"
+( cd "$WORK/other" && git -c user.name=o -c user.email=o -c core.hooksPath=/dev/null commit -q --allow-empty -m "elsewhere" && git -c core.hooksPath=/dev/null push -q origin gaps )
+printf '%s\n' "$LEAK" > "$REPO/f.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "forced" --no-verify
+g -C "$REPO" fetch -q origin; g -C "$REPO" reset -q --hard "@{upstream}"; g -C "$REPO" checkout -q main 2>/dev/null || g -C "$REPO" checkout -q master
+printf '%s\n' "$LEAK" > "$REPO/pub.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "published" --no-verify; g -C "$REPO" push -q origin HEAD --no-verify
+g -C "$REPO" checkout -q gaps; g -C "$REPO" merge -q --no-edit - > /dev/null 2>&1
+expect ok "pre-push: commits the remote already has are not judged again" -- -C "$REPO" push -q origin gaps
+printf '%s\n' "$LEAK" > "$REPO/f.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "own" --no-verify
+expect blocked "pre-push: the branch's own commit still is" -- -C "$REPO" push -q origin gaps
+g -C "$REPO" reset -q --hard "@{upstream}"
+( cd "$WORK/other" && git pull -q && git -c user.name=o -c user.email=o -c core.hooksPath=/dev/null commit -q --allow-empty -m "elsewhere 2" && git -c core.hooksPath=/dev/null push -q origin gaps )
+printf '%s\n' "$LEAK" > "$REPO/f.md"; g -C "$REPO" add -A; g -C "$REPO" commit -q -m "forced" --no-verify
+expect blocked "pre-push: forcing over a tip this clone never fetched is judged" -- -C "$REPO" push -q --force origin gaps
+drop
+
 echo "githooks_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

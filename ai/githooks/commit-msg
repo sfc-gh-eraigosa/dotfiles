@@ -4,7 +4,8 @@
 # The agent hook reads the message only when it is inline in the command;
 # `git commit -F file` and an editor session are invisible to it. Git hands
 # every message through here as a file, so this is the one place all forms
-# meet. Comment lines (#) are dropped: git strips them before recording.
+# meet. Comment lines (#) are dropped only from an editor's template: git strips
+# them there, but records them from -m and -F.
 set -u
 # shellcheck disable=SC2154 # assigned inside the trap string
 trap '_hl_rc=$?; _hl_g="$(command -v gss || echo "${HOME:-}/opt/bin/gss")"; [ -x "$_hl_g" ] && "$_hl_g" hooks log commit-msg "$_hl_rc" </dev/null >/dev/null 2>&1' EXIT # one line per run in the hook-run log (gss hooks log); never changes the exit status
@@ -13,6 +14,10 @@ trap '_hl_rc=$?; _hl_g="$(command -v gss || echo "${HOME:-}/opt/bin/gss")"; [ -x
 privacy_hooks_load_rules "$0" || exit 1
 
 _pv_g="$(command -v gss || echo "${HOME:-}/opt/bin/gss")"; [ -x "$_pv_g" ] && "$_pv_g" provenance stamp "$1" </dev/null >/dev/null 2>&1 # provenance trailers on an assistant's commit, stamped before the check so it judges them too
-msg="$(grep -aEv '^#' "$1" 2>/dev/null || true)"
+if grep -aq '^# Please enter the commit message' "$1" 2>/dev/null; then
+    msg="$(grep -aEv '^#' "$1" || true)"
+else
+    msg="$(cat "$1" 2>/dev/null)"
+fi
 privacy_hooks_judge commit-msg "$msg"
 privacy_hooks_chain commit-msg "$@"

@@ -119,6 +119,18 @@ assert 2 "$(pl_write "$TRACKED" "pass""word=hunter2Super=/readyz")" "a real valu
 assert 2 "$(pl_write "$TRACKED" "pass""word=hunter2Super tok""en:/readyzX")" "a real value is not excused by /readyz behind it: hunter2Super tok""en:"
 assert 2 "$(pl_write "$TRACKED" "pass""word=/readyz")" "the exception is for the one phrase, not any keyword"
 assert 2 "$(pl_write "$TRACKED" "pass""word=changeme;pass""word=hunter2Super")" "a placeholder on the same line hides nothing (;)"
+assert 2 "$(pl_write "$TRACKED" "mail user@example.com or bob.jones@""corp.example")" "a placeholder address does not hide a real one"
+assert 0 "$(pl_write "$TRACKED" "mail user@example.com or test@example.com")" "placeholder addresses alone pass"
+assert 2 "$(pl_write "$TRACKED" "postgres://a:changeme@db/x postgres://a:hunter2Super""@db/x")" "a placeholder URL does not hide a real one"
+BODY_DIR="$(mktemp -d)"
+printf 'at %s\n' "$ID_HOME/x" > "$BODY_DIR/body two.md"
+assert 2 "$(jq -n --arg c "gh pr create --title t --body-file \"$BODY_DIR/body two.md\"" --arg d "$BODY_DIR" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}')" "a quoted --body-file with a space is read"
+# The refused value itself is neither logged nor shown.
+SECRET_LOG="$BODY_DIR/masked.log"
+out="$(printf '%s' "$(pl_write "$TRACKED" "pass""word=hunter2SuperSecret")" | PRIVACY_GUARD_LOG="$SECRET_LOG" bash "$HOOK_DIR/privacy_guard.sh" 2>&1)" || true
+if printf '%s' "$out" | cat - "$SECRET_LOG" | grep -q hunter2; then echo "FAIL: a refused value is logged or shown"; FAIL=$((FAIL+1)); else echo "PASS: a refused value is neither logged nor shown"; PASS=$((PASS+1)); fi
+if [ "$(ls -l "$SECRET_LOG" | cut -c1-10)" = "-rw-------" ]; then echo "PASS: only the owner can read the block log"; PASS=$((PASS+1)); else echo "FAIL: the block log is open to others"; FAIL=$((FAIL+1)); fi
+rm -rf "$BODY_DIR"
 assert 2 "$(pl_write "$TRACKED" "tok""en=changeme&pass""word=hunter2Super")" "a placeholder on the same line hides nothing (&)"
 assert 0 "$(pl_write "$TRACKED" "pass""word=changeme;tok""en=your-key-here")" "placeholders alone still pass"
 assert 2 "$(pl_write "$TRACKED" "tok""en: /readyz'Dummy2Value9'")" "a quoted value right after /readyz is refused"
