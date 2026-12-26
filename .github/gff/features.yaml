@@ -22,7 +22,7 @@ sets:
         description: Runs the block that wires .nano_profile sourcing into .zshrc and .profile.
         boolDefault: true
       - path: install.system.unattended-upgrades
-        description: "Runs setup_unattended_upgrades.sh: on an apt host with systemd, installs unattended-upgrades, turns on APT::Periodic (daily index refresh + unattended security upgrades, the distro's default origins) and enables the two apt timers. SKIPs elsewhere. Default on; gff set install.system.unattended-upgrades false leaves a host alone."
+        description: "Runs setup_unattended_upgrades.sh: on an apt host with systemd, installs unattended-upgrades, turns on APT::Periodic (daily index refresh + unattended security upgrades, the distro's default origins), checks the effective values with apt-config (a late 99zz override when a vendor file switches them off), keeps kernels out of unattended upgrades on a non-Jetson host with an NVIDIA kernel module, and enables the two apt timers. SKIPs elsewhere. Default on; gff set install.system.unattended-upgrades false leaves a host alone."
         boolDefault: true
       # --- shell (3) ---
       - path: install.shell.profiles
