@@ -338,15 +338,22 @@ EOF
 
     # Heuristic: password|secret|token|api_key|access_key = <real value>,
     # excluding variables ($X, ${X}), placeholders (<...>, %...%) and masks.
-    local assign='(password|passwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"']?[^[:space:]"'"'"'<$%*]{6,}'
-    # EVERY match is judged: a placeholder early in the text must not hide a
-    # real value after it. One exact value is prose, not a credential: the
-    # health address /readyz after the word it happens to follow (operator,
-    # 2026-12-26). Nothing longer or different is exempt.
-    local cand
-    cand="$(printf '%s' "$text" | grep -aEio -- "$assign" \
-        | grep -aEiv '(redact|changeme|example|your[-_]|placeholder|xxxx+|\*\*\*|<.+>|\$\{?[A-Za-z_])' \
-        | grep -aEv '[:=][[:space:]]*/readyz$' | head -n1)"
+    # The value is counted in characters, not bytes (UTF-8 continuation bytes
+    # don't count), so a short non-ASCII word is not taken for a credential.
+    local cont=$'\x80-\xbf'
+    local key='(password|passwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)'
+    local assign="${key}[\"']?[[:space:]]*[:=][[:space:]]*[\"']?[$cont]*([^[:space:]\"'<\$%*$cont][$cont]*){6,}"
+    # One exact phrase is prose, not a credential: the health address /readyz
+    # after a lone keyword (operator, 2026-12-26). It is cut out before the
+    # match, and only when a space, a quote or the line's end follows it, so
+    # nothing longer, different or attached to another value is exempt.
+    # EVERY match is then judged, and again in the pieces between ; & and , so
+    # that a placeholder never hides a real value after it.
+    local prose cand
+    prose="$(printf '%s\n' "$text" | sed -E "s#(^|[[:space:]])[Tt][Oo][Kk][Ee][Nn]:[[:space:]]*/readyz([[:space:]\"']|\$)#\1\2#g")" || prose="$text"
+    cand="$(printf '%s' "$prose" | grep -aEio -- "$assign")"
+    cand="$(printf '%s\n' "$cand" "$(printf '%s' "$cand" | tr ';&,' '[\n*]' | grep -aEio -- "$assign")" \
+        | grep -aEiv '^$|(redact|changeme|example|your[-_]|placeholder|xxxx+|\*\*\*|<.+>|\$\{?[A-Za-z_])' | head -n1)"
     if [ -n "$cand" ]; then
         privacy_found "Possible hard-coded credential assignment (reference a variable or secret store)" "$cand"
         return 2

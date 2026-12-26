@@ -110,6 +110,20 @@ assert 2 "$(pl_write "$TRACKED" "no tok""en: /readyz answers; pass""word=hunter2
 assert 2 "$(pl_write "$TRACKED" "tok""en: /readyzX9k2")" "a value that only begins like /readyz is refused"
 assert 2 "$(pl_write "$TRACKED" "tok""en=/readyz/abc123")" "a longer path is refused"
 assert 2 "$(pl_write "$TRACKED" "$(printf '%s\n%s' "pass""word=changeme" "pass""word=hunter2Super")")" "a real value after a placeholder is refused"
+assert 2 "$(pl_write "$TRACKED" "tok""en: /readyz\$ecretReal9")" "a value that goes on after /readyz with a dollar is refused"
+assert 2 "$(pl_write "$TRACKED" "tok""en: /readyz*realSecret9")" "a value that goes on after /readyz with a star is refused"
+assert 2 "$(pl_write "$TRACKED" "tok""en: /readyz%41realSecret")" "a value that goes on after /readyz with a percent is refused"
+assert 2 "$(pl_write "$TRACKED" "tok""en: /readyz<realSecret9")" "a value that goes on after /readyz with an angle bracket is refused"
+assert 2 "$(pl_write "$TRACKED" "pass""word=hunter2Super:/readyz")" "a real value is not excused by /readyz behind it: hunter2Super:/readyz"
+assert 2 "$(pl_write "$TRACKED" "pass""word=hunter2Super=/readyz")" "a real value is not excused by /readyz behind it: hunter2Super=/readyz"
+assert 2 "$(pl_write "$TRACKED" "pass""word=hunter2Super tok""en:/readyzX")" "a real value is not excused by /readyz behind it: hunter2Super tok""en:"
+assert 2 "$(pl_write "$TRACKED" "pass""word=/readyz")" "the exception is for the one phrase, not any keyword"
+assert 2 "$(pl_write "$TRACKED" "pass""word=changeme;pass""word=hunter2Super")" "a placeholder on the same line hides nothing (;)"
+assert 2 "$(pl_write "$TRACKED" "tok""en=changeme&pass""word=hunter2Super")" "a placeholder on the same line hides nothing (&)"
+assert 0 "$(pl_write "$TRACKED" "pass""word=changeme;tok""en=your-key-here")" "placeholders alone still pass"
+if scan_utf8_ok() { printf "$1" | env -i PATH="$PATH" USER="$ID_USER" HOME="$ID_HOME" LC_ALL=C.UTF-8 PRIVACY_GUARD_GITLEAKS=0 bash -c '. "$1"; privacy_scan "$(cat)" /' _ "$HOOK_DIR/privacy_rules.sh" >/dev/null 2>&1; }; scan_utf8_ok 'Pass''word: \xe5\xaf\x86\xe7\xa0\x81\n'; then echo "PASS: two CJK characters are not a credential"; PASS=$((PASS+1)); else echo "FAIL: two CJK characters are refused"; FAIL=$((FAIL+1)); fi
+if scan_utf8_ok 'Pass''word: \xe5\xaf\x86\xe7\xa0\x81\xe5\xaf\x86\xe7\xa0\x81\xe5\xaf\x86\xe7\xa0\x81\n'; then echo "FAIL: six CJK characters pass"; FAIL=$((FAIL+1)); else echo "PASS: six CJK characters are judged"; PASS=$((PASS+1)); fi
+if scan_utf8_ok 'Pass''word: \x80realSecret9\n'; then echo "FAIL: a stray continuation byte hides a value"; FAIL=$((FAIL+1)); else echo "PASS: a stray continuation byte hides nothing"; PASS=$((PASS+1)); fi
 
 # ============ REGRESSION: hook must run under its production invocation ========
 # The asserts above all prepend `bash "$HOOK"`. Production does NOT: the harness
