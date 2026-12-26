@@ -101,12 +101,15 @@ privacy_allowed() {
 
 # --- matching helpers ----------------------------------------------------------
 
+# Every grep that judges text takes -a: one byte that is not text would else
+# make grep call the input binary and print no match.
+#
 # privacy_first <text> <ERE>: first case-insensitive match, for a readable
 # deny message. `--` guards patterns that begin with '-' (a PEM header).
-privacy_first() { printf '%s' "$1" | grep -Eio -- "$2" | head -n1; }
+privacy_first() { printf '%s' "$1" | grep -aEio -- "$2" | head -n1; }
 
 # privacy_hit <text> <ERE>: does text match (case-insensitive)?
-privacy_hit() { printf '%s' "$1" | grep -Eiq -- "$2"; }
+privacy_hit() { printf '%s' "$1" | grep -aEiq -- "$2"; }
 
 # privacy_escape <token>: make a literal safe inside an ERE.
 privacy_escape() { printf '%s' "$1" | sed 's/[][\.|$(){}?+*^]/\\&/g'; }
@@ -195,6 +198,10 @@ privacy_timing() {
 privacy_scan() {
     local text="$1" ctx="${2:-$PWD}"
     [ -n "$text" ] || return 0
+    # Judge bytes, not characters: in a UTF-8 locale a class such as
+    # [^A-Za-z0-9] never matches an invalid byte, so a leak right beside one
+    # would pass, and BSD sed stops at it.
+    local -x LC_ALL=C
 
     # Trailers ("Signed-off-by: Name <addr>", "Co-authored-by: …") are where git
     # identity is SUPPOSED to appear, and the author field already publishes the
@@ -207,7 +214,9 @@ privacy_scan() {
     local gitmail
     gitmail="$(git -C "$ctx" config user.email 2>/dev/null || true)"
     if [ -n "$gitmail" ]; then
-        text="$(printf '%s\n' "$text" | sed -E "s|[A-Za-z][A-Za-z-]*-[Bb][Yy]:[[:space:]]*[^<>/:@]*<$(privacy_escape "$gitmail")>||g")"
+        local stripped
+        # A failed sed must never leave less to judge than there was.
+        stripped="$(printf '%s\n' "$text" | sed -E "s|[A-Za-z][A-Za-z-]*-[Bb][Yy]:[[:space:]]*[^<>/:@]*<$(privacy_escape "$gitmail")>||g")" && text="$stripped"
         [ -n "$(printf '%s' "$text" | tr -d '[:space:]')" ] || return 0
     fi
 
@@ -311,8 +320,8 @@ EOF
         'npm_[A-Za-z0-9]{36}' \
         'eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}' \
     ; do
-        if printf '%s' "$text" | grep -Eq -- "$rx"; then
-            privacy_found "Looks like a hard-coded secret/credential (store it in a secret manager, reference a variable)" "$(printf '%s' "$text" | grep -Eo -- "$rx" | head -n1 | cut -c1-12)…"
+        if printf '%s' "$text" | grep -aEq -- "$rx"; then
+            privacy_found "Looks like a hard-coded secret/credential (store it in a secret manager, reference a variable)" "$(printf '%s' "$text" | grep -aEo -- "$rx" | head -n1 | cut -c1-12)…"
             return 2
         fi
     done
@@ -322,7 +331,7 @@ EOF
     local urlcred='[a-z][a-z0-9+.-]*://[^/:@[:space:]]+:[^/@[:space:]]{3,}@'
     local cred
     cred="$(privacy_first "$text" "$urlcred")"
-    if [ -n "$cred" ] && ! printf '%s' "$cred" | grep -Eiq '(redact|changeme|example|password|placeholder|xxx|\*\*\*|<|\$|%)'; then
+    if [ -n "$cred" ] && ! printf '%s' "$cred" | grep -aEiq '(redact|changeme|example|password|placeholder|xxx|\*\*\*|<|\$|%)'; then
         privacy_found "A URL carries an inline password (reference a variable or secret store)" "$cred"
         return 2
     fi
@@ -332,7 +341,7 @@ EOF
     local assign='(password|passwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"']?[^[:space:]"'"'"'<$%*]{6,}'
     local cand
     cand="$(privacy_first "$text" "$assign")"
-    if [ -n "$cand" ] && ! printf '%s' "$cand" | grep -Eiq '(redact|changeme|example|your[-_]|placeholder|xxxx+|\*\*\*|<.+>|\$\{?[A-Za-z_])'; then
+    if [ -n "$cand" ] && ! printf '%s' "$cand" | grep -aEiq '(redact|changeme|example|your[-_]|placeholder|xxxx+|\*\*\*|<.+>|\$\{?[A-Za-z_])'; then
         privacy_found "Possible hard-coded credential assignment (reference a variable or secret store)" "$cand"
         return 2
     fi

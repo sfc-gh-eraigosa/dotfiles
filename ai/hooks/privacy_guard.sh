@@ -104,7 +104,7 @@ trackable() {
 }
 
 # staged_additions <repo>: the lines a `git commit` would record.
-staged_additions() { git -C "$1" diff --cached -U0 --no-color --diff-filter=ACMR 2>/dev/null | grep -E '^\+' | grep -Ev '^\+\+\+ ' | cut -c2-; }
+staged_additions() { git -C "$1" diff --cached -U0 --no-color --diff-filter=ACMR 2>/dev/null | LC_ALL=C grep -aE '^\+' | LC_ALL=C grep -aEv '^\+\+\+ ' | LC_ALL=C cut -c2-; }
 
 # outgoing <repo>: the commits a push would publish — those the upstream lacks,
 # or (no upstream yet) those no remote has at all.
@@ -117,7 +117,7 @@ outgoing() {
         range='HEAD --not --remotes'
     fi
     # shellcheck disable=SC2086  # range is deliberately word-split
-    git -C "$repo" log -p -U0 --no-color --format='%n%B' $range 2>/dev/null | grep -E '^\+' | grep -Ev '^\+\+\+ ' | cut -c2-
+    git -C "$repo" log -p -U0 --no-color --format='%n%B' $range 2>/dev/null | LC_ALL=C grep -aE '^\+' | LC_ALL=C grep -aEv '^\+\+\+ ' | LC_ALL=C cut -c2-
     # shellcheck disable=SC2086
     git -C "$repo" log --no-color --format='%B' $range 2>/dev/null
 }

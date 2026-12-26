@@ -171,6 +171,20 @@ git -C "$SCAN_REPO" -c user.name=A -c user.email=a@example.com commit -q --allow
 printf 'deployed from %s\n' "$ID_HOME" > "$SCAN_REPO/leak.md"
 git -C "$SCAN_REPO" add leak.md
 assert 2 "$(pl_bash_cwd 'git commit -m "docs: tidy"' "$SCAN_REPO")"  "git commit with a clean MESSAGE but a leak STAGED"
+git -C "$SCAN_REPO" reset -q leak.md
+{ awk 'BEGIN{for(i=0;i<3000;i++) print "ok ok"}'; printf 'a \000 b\n'; printf 'deployed from %s\n' "$ID_HOME"; } > "$SCAN_REPO/nul.md"
+git -C "$SCAN_REPO" add nul.md
+assert 2 "$(pl_bash_cwd 'git commit -m "docs: tidy"' "$SCAN_REPO")"  "git commit with a leak STAGED after a NUL byte"
+git -C "$SCAN_REPO" reset -q nul.md; rm -f "$SCAN_REPO/nul.md"
+# The bad byte right BESIDE the leak, in a UTF-8 locale: a character class
+# never matches an invalid byte there, so the rules must judge bytes.
+scan_utf8() { printf "$1" | env -i PATH="$PATH" USER="$ID_USER" HOME="$ID_HOME" HOSTNAME="$ID_HOST" LC_ALL=C.UTF-8 PRIVACY_GUARD_GITLEAKS=0 bash -c '. "$1"; privacy_scan "$(cat)" /' _ "$HOOK_DIR/privacy_rules.sh" >/dev/null 2>&1; }
+for leak in "$ID_HOME\\377 now" "by \\377$ID_USER now" "by $ID_USER\\377 now" "pass""word=ab\\377cdefgh"; do
+    if scan_utf8 "$leak"; [ $? -eq 2 ]; then echo "PASS: invalid byte beside a leak, UTF-8 locale: $leak"; PASS=$((PASS+1))
+    else echo "FAIL: invalid byte beside a leak passes in a UTF-8 locale: $leak"; FAIL=$((FAIL+1)); fi
+done
+if scan_utf8 'clean \377 text'; then echo "PASS: an invalid byte alone is clean"; PASS=$((PASS+1)); else echo "FAIL: an invalid byte alone is refused"; FAIL=$((FAIL+1)); fi
+git -C "$SCAN_REPO" add leak.md
 printf 'fix on %s\n' "$ID_HOST" > "$SCAN_REPO/msg.txt"
 git -C "$SCAN_REPO" reset -q leak.md
 assert 2 "$(pl_bash_cwd "git commit -F $SCAN_REPO/msg.txt" "$SCAN_REPO")" "git commit -F reads the message FILE"

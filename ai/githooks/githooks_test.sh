@@ -102,6 +102,21 @@ printf 'old %s line\nnew clean line\n' "/home/$ID_USER" > "$REPO/history.md"
 g -C "$REPO" add history.md
 expect ok "pre-commit: only ADDED lines are judged, pre-existing leaks do not block" -- -C "$REPO" commit -q -m "docs: append"
 
+# One byte that is not text must not blind the guard: without -a, grep stops
+# printing at the first NUL (or invalid UTF-8) and the rest is never judged.
+# The byte sits past the first 8000, where git still calls the file text.
+nul_file() { # $1 = file, $2 = the bad byte (printf escape), $3 = last line
+    { awk 'BEGIN{for(i=0;i<3000;i++) print "ok ok"}'; printf "a $2 b\\n"; printf '%s\n' "$3"; } > "$REPO/$1"
+    g -C "$REPO" add "$1"
+}
+for bad in '\000' '\377'; do
+    nul_file nul.md "$bad" "config lives at /home/$ID_USER/.ssh"
+    expect blocked "pre-commit: a leak AFTER a $bad byte is refused" -- -C "$REPO" commit -q -m "docs: nul"
+    g -C "$REPO" reset -q nul.md; rm -f "$REPO/nul.md"
+done
+nul_file nul.md '\000' "nothing private"
+expect ok "pre-commit: a clean file holding a NUL byte passes" -- -C "$REPO" commit -q -m "docs: clean nul"
+
 # ============================ commit-msg ========================================
 expect blocked "commit-msg: home path in the message is refused" -- -C "$REPO" commit -q --allow-empty -m "docs: see /home/$ID_USER/notes"
 expect blocked "commit-msg: message from a FILE is judged too" -- -C "$REPO" commit -q --allow-empty -F "$(printf 'fix on %s\n' "$ID_HOST" > "$WORK/msg" && echo "$WORK/msg")"
@@ -134,6 +149,11 @@ g -C "$REPO" reset -q --hard HEAD~1
 stage after.md "all clean here"
 g -C "$REPO" commit -q --signoff -m "docs: clean follow-up"
 expect ok "pre-push: clean commits (incl. a --signoff trailer) pass even when older history (already on origin) has a leak" -- -C "$REPO" push -q origin HEAD
+
+nul_file nulpush.md '\000' "deployed from /home/$ID_USER"
+g -C "$REPO" commit -q -m "sneaky nul" --no-verify
+expect blocked "pre-push: a leak AFTER a NUL byte is refused" -- -C "$REPO" push -q origin HEAD
+g -C "$REPO" reset -q --hard HEAD~1
 
 g -C "$REPO" checkout -q -b feature
 stage newbranch.md "host is $ID_HOST"
