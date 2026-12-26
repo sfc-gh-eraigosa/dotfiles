@@ -3,16 +3,18 @@
 # (gff install.system.unattended-upgrades, default on).
 #
 # On a Debian/Ubuntu/Raspberry Pi OS host running systemd it:
-#   1. installs the `unattended-upgrades` package when absent;
-#   2. writes /etc/apt/apt.conf.d/20auto-upgrades turning on APT::Periodic
+#   1. FIRST, on a host with the NVIDIA driver (a kernel-module package nvidia-dkms-*,
+#      nvidia-kernel*-dkms or linux-modules-nvidia-*; the nvidia module loaded; or an
+#      nvidia.ko* on disk) that is not a Jetson, writes 99zz-dotfiles-nvidia-kernel-blacklist
+#      so kernels never upgrade unattended (they move only with their module). If that
+#      write fails it stops (exit 1) before anything below can turn upgrades on. It
+#      removes the file once none of those signals is left;
+#   2. installs the `unattended-upgrades` package when absent;
+#   3. writes /etc/apt/apt.conf.d/20auto-upgrades turning on APT::Periodic
 #      (a daily index refresh and a daily unattended-upgrade run);
-#   3. checks apt's EFFECTIVE values (`apt-config dump`), not just our file: a later
+#   4. checks apt's EFFECTIVE values (`apt-config dump`), not just our file: a later
 #      file can switch them off (DGX OS: 99update-notifier-nvidia). If so it writes
 #      99zz-dotfiles-auto-upgrades, which sorts last, and warns if that is not enough;
-#   4. on a host with an NVIDIA kernel-module package (nvidia-dkms-*, linux-modules-
-#      nvidia-*) that is not a Jetson, writes 99zz-dotfiles-nvidia-kernel-blacklist so
-#      kernels never upgrade unattended (they move only with their module); it removes
-#      that file when the driver is gone;
 #   5. enables the apt-daily.timer and apt-daily-upgrade.timer units.
 # WHICH packages get upgraded stays the distro's default in 50unattended-upgrades:
 # the release's security origin (plus ESM on Ubuntu Pro). Third-party repos (NVIDIA,
@@ -25,7 +27,8 @@
 #
 # Usage: setup_unattended_upgrades.sh [--dry-run | --status]
 # Env (tests): UU_APT_CONF_DIR (/etc/apt/apt.conf.d), UU_SYSTEMD_DIR (/run/systemd/system),
-#   UU_TEGRA_RELEASE (/etc/nv_tegra_release), UU_APT_GET, UU_APT_CONFIG, UU_DPKG_QUERY,
+#   UU_TEGRA_RELEASE (/etc/nv_tegra_release), UU_NVIDIA_SYSMODULE (/sys/module/nvidia),
+#   UU_MODULES_DIR (/lib/modules), UU_APT_GET, UU_APT_CONFIG, UU_DPKG_QUERY,
 #   UU_SYSTEMCTL, UU_SUDO ("sudo -n" when not root; empty = none).
 # Companion test: setup_unattended_upgrades_test.sh. Docs: docs/sshd-hardening.md.
 set -u
@@ -35,7 +38,7 @@ for arg in "$@"; do
   case "${arg}" in
     --dry-run) MODE=dry ;;
     --status) MODE=status ;;
-    -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "setup_unattended_upgrades.sh: unknown argument '${arg}' (use --dry-run | --status)" >&2; exit 64 ;;
   esac
 done
@@ -47,6 +50,8 @@ SYSTEMCTL="${UU_SYSTEMCTL:-systemctl}"
 CONF_DIR="${UU_APT_CONF_DIR:-/etc/apt/apt.conf.d}"
 SYSTEMD_DIR="${UU_SYSTEMD_DIR:-/run/systemd/system}"
 TEGRA_RELEASE="${UU_TEGRA_RELEASE:-/etc/nv_tegra_release}"
+NV_SYSMODULE="${UU_NVIDIA_SYSMODULE:-/sys/module/nvidia}"
+MODULES_DIR="${UU_MODULES_DIR:-/lib/modules}"
 AUTO="${CONF_DIR}/20auto-upgrades"
 OVERRIDE="${CONF_DIR}/99zz-dotfiles-auto-upgrades"
 KBL="${CONF_DIR}/99zz-dotfiles-nvidia-kernel-blacklist"
@@ -87,10 +92,10 @@ RENDER
 render_kbl() {
   cat <<RENDER
 // Managed by dotfiles: opt/scripts/system/setup_unattended_upgrades.sh (gff install.system.unattended-upgrades).
-// This host has an NVIDIA kernel-module package (nvidia-dkms-* or linux-modules-nvidia-*).
+// This host has the NVIDIA driver (a kernel-module package, the module loaded, or nvidia.ko on disk).
 // A kernel installed unattended can boot without its GPU module, so kernels move only with
 // their module (playground os-refresh). Every other security update still applies daily.
-// Removed by the same script when the driver is gone.
+// Removed by the same script once no sign of the driver is left.
 Unattended-Upgrade::Package-Blacklist {
     "linux-image-";
     "linux-headers-";
@@ -138,7 +143,9 @@ periodic_report() {  # periodic_report <prefix>
   done
 }
 
-# nvidia_kmod_pkgs -> NVIDIA kernel-module packages with files on disk, one per line.
+# nvidia_kmod_pkgs -> NVIDIA kernel-module packages with files on disk, one per line:
+# nvidia-dkms-* (Ubuntu), nvidia-kernel*-dkms (Debian and NVIDIA's CUDA repo:
+# nvidia-kernel-dkms, nvidia-kernel-open-dkms), linux-modules-nvidia-* (Ubuntu prebuilt).
 # The second char of the status abbreviation is the package state: "n" (not installed) and
 # "c" (config-files only, e.g. rc/ic) do not count; "i" (ii, hi) does, and so do the
 # half-installed states (a DKMS build that failed leaves nvidia-dkms-* half-configured).
@@ -146,16 +153,27 @@ periodic_report() {  # periodic_report <prefix>
 # filesystem module every DGX kernel ships.
 nvidia_kmod_pkgs() {
   # shellcheck disable=SC2016 # dpkg-query format tokens, not shell variables
-  "${DPKG_QUERY}" -W -f='${db:Status-Abbrev} ${Package}\n' 'nvidia-dkms-*' 'linux-modules-nvidia-*' 2>/dev/null |
+  "${DPKG_QUERY}" -W -f='${db:Status-Abbrev} ${Package}\n' \
+      'nvidia-dkms-*' 'nvidia-kernel*-dkms' 'linux-modules-nvidia-*' 2>/dev/null |
     awk '{ s = substr($1, 2, 1) }
          s != "" && s != "n" && s != "c" && $2 != "" && $2 !~ /^linux-modules-nvidia-fs-/ { print $2 }'
 }
+# nvidia_ko -> the first nvidia.ko* under any kernel's module tree (DKMS, prebuilt or a
+# .run install), or nothing. nvidia-fs.ko and the like do not match.
+nvidia_ko() { find "${MODULES_DIR}"/*/ -name 'nvidia.ko*' 2>/dev/null | head -n 1; }
 is_jetson() { [ -e "${TEGRA_RELEASE}" ]; }
 
+# A driver host is one with ANY of: an NVIDIA kernel-module package on disk, the nvidia
+# module loaded, or an nvidia.ko* in some kernel's module tree. One signal is enough, so a
+# transient negative (a driver swap: the old package rc, the new one not unpacked yet)
+# does not remove the blacklist while a module is still on disk or loaded.
 NV_PKGS="$(nvidia_kmod_pkgs | tr '\n' ' ' | sed 's/ $//')"
+NV_KO="$(nvidia_ko)"
 if is_jetson; then KBL_WANT=0; KBL_WHY="Jetson (${TEGRA_RELEASE}): kernels come with L4T"
 elif [ -n "${NV_PKGS}" ]; then KBL_WANT=1; KBL_WHY="driver: ${NV_PKGS}"
-else KBL_WANT=0; KBL_WHY="no NVIDIA kernel-module package installed"; fi
+elif [ -e "${NV_SYSMODULE}" ]; then KBL_WANT=1; KBL_WHY="driver loaded: ${NV_SYSMODULE}"
+elif [ -n "${NV_KO}" ]; then KBL_WANT=1; KBL_WHY="driver module on disk: ${NV_KO}"
+else KBL_WANT=0; KBL_WHY="no NVIDIA kernel-module package, loaded module or nvidia.ko"; fi
 
 if [ "${MODE}" = status ]; then
   if installed; then echo "package ${PKG}: installed"; else echo "package ${PKG}: absent"; fi
@@ -230,6 +248,30 @@ done
 
 changed=0
 problem=0
+
+# The kernel blacklist goes FIRST. Everything after it can turn unattended upgrades on
+# (Ubuntu's unattended-upgrades postinst writes its own 20auto-upgrades), and on a driver
+# host that must never happen without it: the next kernel would install unattended.
+if [ "${KBL_WANT}" = 1 ]; then
+  if ! current "${KBL}" render_kbl; then
+    if ! write_conf "${KBL}" render_kbl; then
+      echo "ERROR: ========================================================================" >&2
+      echo "ERROR: could not write ${KBL} (${KBL_WHY})." >&2
+      echo "ERROR: Stopping BEFORE installing ${PKG}, writing ${AUTO##*/} or ${OVERRIDE##*/}:" >&2
+      echo "ERROR: turning unattended upgrades on now would let a kernel install without its" >&2
+      echo "ERROR: NVIDIA module. Fix the write (sudo? read-only /etc?) and run this again." >&2
+      echo "ERROR: ========================================================================" >&2
+      exit 1
+    fi
+    echo "wrote ${KBL}: kernels no longer upgrade unattended (${KBL_WHY})"
+    changed=1
+  fi
+elif [ -f "${KBL}" ]; then
+  ${SUDO} rm -f "${KBL}" || { echo "ERROR: could not remove ${KBL}" >&2; exit 1; }
+  echo "removed ${KBL} (${KBL_WHY}); kernels upgrade unattended again"
+  changed=1
+fi
+
 if ! installed; then
   echo "installing ${PKG}..."
   if ! ${SUDO} env DEBIAN_FRONTEND=noninteractive "${APT_GET}" install -y -q "${PKG}"; then
@@ -270,18 +312,6 @@ elif ! effective_on; then
     echo "WARNING: unattended security upgrades will NOT run on this host until that is fixed."
     echo "WARNING: ========================================================================"
   fi
-fi
-
-if [ "${KBL_WANT}" = 1 ]; then
-  if ! current "${KBL}" render_kbl; then
-    write_conf "${KBL}" render_kbl || { echo "ERROR: could not write ${KBL}" >&2; exit 1; }
-    echo "wrote ${KBL}: kernels no longer upgrade unattended (${KBL_WHY})"
-    changed=1
-  fi
-elif [ -f "${KBL}" ]; then
-  ${SUDO} rm -f "${KBL}" || { echo "ERROR: could not remove ${KBL}" >&2; exit 1; }
-  echo "removed ${KBL} (${KBL_WHY}); kernels upgrade unattended again"
-  changed=1
 fi
 
 for t in ${TIMERS}; do

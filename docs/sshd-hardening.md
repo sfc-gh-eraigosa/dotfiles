@@ -101,11 +101,23 @@ alone and not duplicated. If apt still says off, the script prints a boxed WARNI
 A kernel installed unattended on a host with the NVIDIA driver can become the default boot
 without its GPU module (a DKMS build that fails, a prebuilt module that has not shipped yet).
 On such a host, playground's `os-refresh` moves a kernel only together with its module
-(playground#2192). So when an NVIDIA kernel-module package is on disk (`nvidia-dkms-*` or
-`linux-modules-nvidia-*`; config-files-only `rc`/`ic` packages and the in-tree
-`linux-modules-nvidia-fs-*` GPUDirect Storage module do not count) and the host is not a
-Jetson (no `/etc/nv_tegra_release`; its kernel comes with L4T), the script writes
-`99zz-dotfiles-nvidia-kernel-blacklist`:
+(playground#2192). So on a host that is not a Jetson (no `/etc/nv_tegra_release`; its
+kernel comes with L4T) and shows any one sign of the driver, the script writes
+`99zz-dotfiles-nvidia-kernel-blacklist`. The signs are:
+
+- an NVIDIA kernel-module package on disk: `nvidia-dkms-*` (Ubuntu), `nvidia-kernel*-dkms`
+  (Debian and NVIDIA's CUDA repo: `nvidia-kernel-dkms`, `nvidia-kernel-open-dkms`) or
+  `linux-modules-nvidia-*` (Ubuntu prebuilt). Config-files-only `rc`/`ic` packages and the
+  in-tree `linux-modules-nvidia-fs-*` GPUDirect Storage module do not count;
+- the `nvidia` module loaded (`/sys/module/nvidia`);
+- an `nvidia.ko*` under any kernel in `/lib/modules` (a DKMS build, a prebuilt module, a
+  `.run` install). `nvidia-fs.ko` does not count.
+
+The blacklist is written **first**, before the package install (whose Ubuntu postinst
+writes its own `20auto-upgrades`), `20auto-upgrades` and the late override. If it cannot be
+written, the script stops with exit 1 and turns nothing on.
+
+The file:
 
 ```
 Unattended-Upgrade::Package-Blacklist {
@@ -120,8 +132,9 @@ Unattended-Upgrade::Package-Blacklist {
 unattended-upgrades matches each entry with Python's `re.match`, anchored at the start of the
 package name, so `linux-image-` covers both `linux-image-nvidia-hwe-24.04` and
 `linux-image-7.0.0-1027-nvidia`; a package that needs a blacklisted one is held back too.
-Every other security update keeps applying daily. When the driver is gone, the next run
-removes the file. `--status` says `active`, `MISSING` (the next run writes it), `STALE` (the
+Every other security update keeps applying daily. The next run removes the file only when
+none of the three signs is left. During a driver swap (the old package `rc`, the new one not
+unpacked yet) a module still on disk keeps the blacklist in place. `--status` says `active`, `MISSING` (the next run writes it), `STALE` (the
 next run removes it) or `off`, and lists the effective `Package-Blacklist`.
 
 SKIPs without `apt-get` (macOS, Fedora) or without a running systemd (containers, a WSL
@@ -160,6 +173,6 @@ you later remove can do it. From the console, or any session still open:
 ## Tests
 
 `make shell-test` runs `sshd_harden_test.sh` (47 assertions) and
-`setup_unattended_upgrades_test.sh` (115). Both drive the scripts against a sandbox
+`setup_unattended_upgrades_test.sh` (136). Both drive the scripts against a sandbox
 `/etc` with recording fakes for `sshd`, `systemctl`, `apt-get`, `dpkg-query` and `apt-config`; nothing on
 the build host is read or written.
