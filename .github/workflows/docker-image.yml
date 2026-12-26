@@ -437,7 +437,7 @@ jobs:
         # NOTE: these credentials are EPHEMERAL — minted per job, expiring with
         # the job. There is no secret to create, store, or rotate. Runbook + the
         # rejected PAT-backed alternative: docs/ci-build-cache.md
-        uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+        uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
 
       - name: Assert the build cache backend is live (fail hard)
         # A silently-disabled cache is a slow, invisible regression, so make its
