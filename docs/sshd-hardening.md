@@ -6,7 +6,7 @@ Two `install.sh` steps, both **on by default** on every host that runs `install.
 | Step | Flag (`boolDefault: true`) | Script | Touches |
 | :-- | :-- | :-- | :-- |
 | sshd hardening | `install.network.sshd-hardening` | `opt/scripts/network/sshd_harden.sh` | `/etc/ssh/sshd_config.d/10-dotfiles-hardening.conf` |
-| unattended security upgrades | `install.system.unattended-upgrades` | `opt/scripts/system/setup_unattended_upgrades.sh` | the `unattended-upgrades` package, `/etc/apt/apt.conf.d/20auto-upgrades`, the two `apt-daily*` timers |
+| unattended security upgrades | `install.system.unattended-upgrades` | `opt/scripts/system/setup_unattended_upgrades.sh` | the `unattended-upgrades` package, `/etc/apt/apt.conf.d/20auto-upgrades`, `99zz-dotfiles-auto-upgrades` (only when a later file switches APT::Periodic off), `99zz-dotfiles-nvidia-kernel-blacklist` (only on a non-Jetson host with an NVIDIA kernel module), the two `apt-daily*` timers |
 
 Both are gated with `gff_on` (fail-open: only an explicit `false` skips them), like the rest
 of `install.sh`. [`sshd-setup.md`](./sshd-setup.md) is the companion that *turns sshd on*
@@ -80,9 +80,49 @@ so the next `install.sh` keeps it.
 default in `50unattended-upgrades`: the release's security origin, plus ESM on Ubuntu Pro.
 Third-party repositories (NVIDIA L4T and CUDA, Docker, nodesource, GitHub CLI) are not in
 that list, so a Jetson's JetPack and the Spark's CUDA never upgrade on their own. Kernel
-security updates do install; reboots are never automatic (the Ubuntu default
-`Automatic-Reboot "false"` is untouched), so a host that needs one says so in
-`/var/run/reboot-required` and `fleet` shows it.
+security updates do install (except on NVIDIA-driver hosts, below); reboots are never
+automatic (the Ubuntu default `Automatic-Reboot "false"` is untouched), so a host that needs
+one says so in `/var/run/reboot-required` and `fleet` shows it.
+
+### apt's effective values, not our file (dotfiles#503)
+
+A file that sorts after `20auto-upgrades` wins. On DGX OS, `nvidia-update-manager` ships
+`99update-notifier-nvidia` with both `APT::Periodic` switches at `"0"`; on spark1 that
+stopped unattended upgrades for six weeks while our file, and `--status`, looked fine. So
+after writing `20auto-upgrades` the script asks `apt-config dump`. When either switch is not
+`"1"` it names the file that wins and writes `99zz-dotfiles-auto-upgrades` (both `"1"`),
+which sorts after it; the vendor file stays, because removing it fights its package. A late
+override that already works (playground's hand-made `99zz-playground-auto-upgrades`) is left
+alone and not duplicated. If apt still says off, the script prints a boxed WARNING and exits
+2 (install.sh carries on). `--status` reports the effective values.
+
+### Kernels on NVIDIA-driver hosts
+
+A kernel installed unattended on a host with the NVIDIA driver can become the default boot
+without its GPU module (a DKMS build that fails, a prebuilt module that has not shipped yet).
+On such a host, playground's `os-refresh` moves a kernel only together with its module
+(playground#2192). So when an NVIDIA kernel-module package is on disk (`nvidia-dkms-*` or
+`linux-modules-nvidia-*`; config-files-only `rc`/`ic` packages and the in-tree
+`linux-modules-nvidia-fs-*` GPUDirect Storage module do not count) and the host is not a
+Jetson (no `/etc/nv_tegra_release`; its kernel comes with L4T), the script writes
+`99zz-dotfiles-nvidia-kernel-blacklist`:
+
+```
+Unattended-Upgrade::Package-Blacklist {
+    "linux-image-";
+    "linux-headers-";
+    "linux-modules-";
+    "linux-nvidia";
+    "linux-generic";
+};
+```
+
+unattended-upgrades matches each entry with Python's `re.match`, anchored at the start of the
+package name, so `linux-image-` covers both `linux-image-nvidia-hwe-24.04` and
+`linux-image-7.0.0-1027-nvidia`; a package that needs a blacklisted one is held back too.
+Every other security update keeps applying daily. When the driver is gone, the next run
+removes the file. `--status` says `active`, `MISSING` (the next run writes it), `STALE` (the
+next run removes it) or `off`, and lists the effective `Package-Blacklist`.
 
 SKIPs without `apt-get` (macOS, Fedora) or without a running systemd (containers, a WSL
 distro without `systemd=true`).
@@ -120,6 +160,6 @@ you later remove can do it. From the console, or any session still open:
 ## Tests
 
 `make shell-test` runs `sshd_harden_test.sh` (47 assertions) and
-`setup_unattended_upgrades_test.sh` (30). Both drive the scripts against a sandbox
-`/etc` with recording fakes for `sshd`, `systemctl`, `apt-get` and `dpkg-query`; nothing on
+`setup_unattended_upgrades_test.sh` (115). Both drive the scripts against a sandbox
+`/etc` with recording fakes for `sshd`, `systemctl`, `apt-get`, `dpkg-query` and `apt-config`; nothing on
 the build host is read or written.
