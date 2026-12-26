@@ -143,16 +143,16 @@ privacy_added_lines() {
 # printable runs that name this person or machine, because random bytes look
 # like addresses now and then.
 privacy_blob_text() {
-    local ctx="$1" rev="" line path tmp toks all odd
+    local ctx="$1" rev="" line name tmp toks all odd
     tmp="$(mktemp -d "${TMPDIR:-/tmp}/privacy_blob.XXXXXX")" || return 1
     toks="$(privacy_identity_tokens "$ctx")"
     while IFS= read -r line; do
         case "$line" in
             "commit "*) rev="${line#commit }"; continue ;;
-            "-	-	"*) path="${line#-	-	}" ;;
+            "-	-	"*) name="${line#-	-	}" ;;
             *) continue ;;
         esac
-        git -C "$ctx" cat-file blob "$rev:$path" > "$tmp/raw" 2>/dev/null || continue   # deleted, or a submodule
+        git -C "$ctx" cat-file blob "$rev:$name" > "$tmp/raw" 2>/dev/null || continue   # deleted, or a submodule
         case "$(head -c 2 "$tmp/raw" | od -An -tx1 | tr -d ' \n')" in
             fffe|feff) iconv -f UTF-16 -t UTF-8 "$tmp/raw" > "$tmp/text" 2>/dev/null || tr -d '\000' < "$tmp/raw" > "$tmp/text" ;;
             *) tr -d '\000' < "$tmp/raw" > "$tmp/text" ;;
