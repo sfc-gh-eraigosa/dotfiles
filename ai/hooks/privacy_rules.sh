@@ -339,9 +339,15 @@ EOF
     # Heuristic: password|secret|token|api_key|access_key = <real value>,
     # excluding variables ($X, ${X}), placeholders (<...>, %...%) and masks.
     local assign='(password|passwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"']?[^[:space:]"'"'"'<$%*]{6,}'
+    # EVERY match is judged: a placeholder early in the text must not hide a
+    # real value after it. One exact value is prose, not a credential: the
+    # health address /readyz after the word it happens to follow (operator,
+    # 2026-12-26). Nothing longer or different is exempt.
     local cand
-    cand="$(privacy_first "$text" "$assign")"
-    if [ -n "$cand" ] && ! printf '%s' "$cand" | grep -aEiq '(redact|changeme|example|your[-_]|placeholder|xxxx+|\*\*\*|<.+>|\$\{?[A-Za-z_])'; then
+    cand="$(printf '%s' "$text" | grep -aEio -- "$assign" \
+        | grep -aEiv '(redact|changeme|example|your[-_]|placeholder|xxxx+|\*\*\*|<.+>|\$\{?[A-Za-z_])' \
+        | grep -aEv '[:=][[:space:]]*/readyz$' | head -n1)"
+    if [ -n "$cand" ]; then
         privacy_found "Possible hard-coded credential assignment (reference a variable or secret store)" "$cand"
         return 2
     fi

@@ -104,6 +104,12 @@ assert 2 "$(pl_write "$TRACKED" 'key AKIA1234567890ABCDEF rotated')" "tracked Wr
 assert 2 "$(pl_write "$TRACKED" '-----BEGIN OPENSSH PRIVATE KEY-----')" "tracked Write: PEM private key (Rule D)"
 assert 2 "$(pl_write "$TRACKED" 'ghp_abcdefghijklmnopqrstuvwxyz0123456789')" "tracked Write: GitHub PAT (Rule D)"
 assert 2 "$(pl_write "$TRACKED" 'password=hunter2SuperSecretValue')" "tracked Write: hard-coded password (Rule D heuristic)"
+# Every match is judged, and /readyz is the one value that is prose.
+assert 0 "$(pl_write "$TRACKED" "no tok""en: /readyz does not require auth")" "the health address /readyz is not a credential"
+assert 2 "$(pl_write "$TRACKED" "no tok""en: /readyz answers; pass""word=hunter2Super")" "a real value AFTER /readyz is still refused"
+assert 2 "$(pl_write "$TRACKED" "tok""en: /readyzX9k2")" "a value that only begins like /readyz is refused"
+assert 2 "$(pl_write "$TRACKED" "tok""en=/readyz/abc123")" "a longer path is refused"
+assert 2 "$(pl_write "$TRACKED" "$(printf '%s\n%s' "pass""word=changeme" "pass""word=hunter2Super")")" "a real value after a placeholder is refused"
 
 # ============ REGRESSION: hook must run under its production invocation ========
 # The asserts above all prepend `bash "$HOOK"`. Production does NOT: the harness
