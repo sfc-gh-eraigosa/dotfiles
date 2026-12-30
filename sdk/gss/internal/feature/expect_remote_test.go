@@ -13,6 +13,7 @@ import (
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/gss/internal/feature"
 	ghfake "github.com/sfc-gh-eraigosa/dotfiles/sdk/gss/internal/gh/fake"
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/gss/internal/git"
+	"github.com/sfc-gh-eraigosa/dotfiles/sdk/gss/internal/hookguard"
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/gss/internal/registry"
 )
 
@@ -414,5 +415,52 @@ func TestCheckpoint_ExpectRemotePushLandedButDropped(t *testing.T) {
 
 		_, err = e.checkpoint("")
 		assert.True(t, stderrors.Is(err, dropped), "without the flag", err)
+	})
+}
+
+// ghWrites counts the checkpoint's attempts to create or edit a PR.
+func (e *expectEnv) ghWrites() int {
+	n := 0
+	for _, c := range e.gh.Calls() {
+		if c.Verb == ghfake.VerbPRCreate || c.Verb == ghfake.VerbPREdit {
+			n++
+		}
+	}
+	return n
+}
+
+// Origin already at the worker's tip is not a pass for a push the hooks guard
+// refuses: the refusal stays an error and the PR is left alone.
+func TestCheckpoint_ExpectRemoteRetryGuardRefusal(t *testing.T) {
+	eachRetry(t, func(t *testing.T, e *expectEnv, pushed string) {
+		global := filepath.Join(filepath.Dir(e.main), "gitconfig")
+		require.NoError(t, os.WriteFile(global, []byte("[core]\n\thooksPath = "+filepath.Join(filepath.Dir(e.main), "global-hooks")+"\n"), 0o600))
+		t.Setenv("GIT_CONFIG_GLOBAL", global)
+		gitIn(t, e.main, "config", "--local", "core.hooksPath", "elsewhere")
+		e.svc.Git = hookguard.Runner{Inner: e.run}
+		writes := e.ghWrites()
+		_, err := e.checkpoint(e.seen)
+		require.Error(t, err)
+		assert.True(t, stderrors.Is(err, hookguard.ErrOverride), err)
+		assert.False(t, stderrors.Is(err, errors.ErrRemoteMoved), err)
+		assert.Equal(t, writes, e.ghWrites(), "PR untouched")
+		assert.Equal(t, pushed, e.remote(erBranch))
+	})
+}
+
+// The same for a pre-push hook that refuses, which git runs even when origin
+// is already up to date.
+func TestCheckpoint_ExpectRemoteRetryHookRefusal(t *testing.T) {
+	eachRetry(t, func(t *testing.T, e *expectEnv, pushed string) {
+		hooks := filepath.Join(e.main, ".git", "hooks")
+		require.NoError(t, os.MkdirAll(hooks, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\necho blocked-by-hook\nexit 1\n"), 0o755))
+		writes := e.ghWrites()
+		_, err := e.checkpoint(e.seen)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "blocked-by-hook")
+		assert.False(t, stderrors.Is(err, errors.ErrRemoteMoved), err)
+		assert.Equal(t, writes, e.ghWrites(), "PR untouched")
+		assert.Equal(t, pushed, e.remote(erBranch))
 	})
 }

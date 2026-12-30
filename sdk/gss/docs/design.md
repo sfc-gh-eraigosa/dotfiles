@@ -739,8 +739,10 @@ branch is neither at `<sha>` nor at the worker's own local tip. The second case
 is a retry: an earlier checkpoint pushed and then failed on the PR, so no other
 commit can be lost. The push then uses `--force-with-lease=<branch>:<commit>`
 with the commit found there, on the first push and on updates. If a push fails
-but origin is at the worker's tip, it landed, and checkpoint goes on to the PR.
-Both refusals are `ErrRemoteMoved`, exit 24. A value that is not a full 40-character
+but moved origin to the worker's tip, it landed, and checkpoint goes on to the
+PR; a push a hook or the hooks guard refused is always an error.
+Both refusals over a moved branch (before the rebase, or by the lease) are
+`ErrRemoteMoved`, exit 24. A value that is not a full 40-character
 id is `ErrInvalidIdent`, exit 17. `--auto` refuses the flag: it commits before
 it could check.
 

@@ -2,11 +2,13 @@ package feature
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"regexp"
 	"strings"
 
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/gss/internal/errors"
+	"github.com/sfc-gh-eraigosa/dotfiles/sdk/gss/internal/hookguard"
 	"github.com/sfc-gh-eraigosa/dotfiles/sdk/gss/internal/registry"
 )
 
@@ -81,21 +83,23 @@ func leaseFlag(branch, lease string) string {
 }
 
 // pushFailed is the error for a failed push; what names the push in it. With a
-// lease from checkExpectRemote it first asks origin where the branch is. At
-// the worker's own tip the push is done (it landed and then lost its
-// connection), and the result is nil. Somewhere other than the lease, somebody
-// else pushed: errors.ErrRemoteMoved. Git words that refusal differently
+// lease from checkExpectRemote it asks origin where the branch is. If it went
+// from the lease to the worker's own tip, this push landed and then lost its
+// connection: it is done, and the result is nil. If origin was at that tip all
+// along, the push was refused here (a pre-push hook) and stays an error, as a
+// hooks guard refusal always does. Anywhere else but the lease, somebody else
+// pushed: errors.ErrRemoteMoved. Git words that refusal differently
 // depending on when the other push landed, so its text alone is not enough.
 func (s *Service) pushFailed(ctx context.Context, w registry.Worker, lease, what string, pushErr error, out []byte) error {
 	detail := strings.TrimSpace(string(out))
 	failed := fmt.Errorf("checkpoint: %s: %w: %s", what, pushErr, detail)
-	if lease == "" {
+	if lease == "" || stderrors.Is(pushErr, hookguard.ErrOverride) {
 		return failed
 	}
 	where := "it is at another commit now"
 	moved := strings.Contains(detail, "(stale info)")
 	if now, err := s.remoteBranch(ctx, w.Worktree, w.Branch); err == nil {
-		if own, err := s.ownTip(ctx, w); err == nil && own == now {
+		if own, err := s.ownTip(ctx, w); err == nil && own == now && lease != now {
 			return nil
 		}
 		if now != lease {
