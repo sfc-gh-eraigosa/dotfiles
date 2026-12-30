@@ -18,6 +18,7 @@ var (
 	checkpointDryRun   bool
 	checkpointBodyFrom string
 	checkpointRefresh  bool
+	checkpointExpect   string
 )
 
 var featureCheckpointCmd = &cobra.Command{
@@ -34,8 +35,21 @@ The PR body's free-form prose is written once, when the PR is created, and
 kept on every later checkpoint. To replace it, pass --body-from <file> (the
 file becomes the prose; "-" reads stdin) or --refresh-body (WORKER.md's Goal
 and notes again). The gss-managed stack and feature-notes sections are
-re-rendered either way.`,
+re-rendered either way.
+
+--expect-remote <sha> pushes only if the branch on origin is still at that
+commit (full 40-character id). The worker's own local tip is accepted too, so a
+checkpoint that pushed and then failed on the PR can be retried with the same
+id. If the branch is anywhere else, or gone, checkpoint refuses before the
+rebase and changes nothing; if somebody pushes while it is running, git refuses
+the push and the branch and PR stay as they are. Both exit 24. Without the
+flag, checkpoint replaces whatever its own fetch found. Not available with
+--auto.`,
 	Run: func(cmd *cobra.Command, args []string) {
+		expect, err := checkpointExpectRemote(cmd)
+		if err != nil {
+			fail(err)
+		}
 		svc, err := newFeatureService()
 		if err != nil {
 			fail(err)
@@ -64,7 +78,7 @@ re-rendered either way.`,
 		if err != nil {
 			fail(err)
 		}
-		res, err := svc.Checkpoint(context.Background(), feature.CheckpointOpts{WorkerRef: ref, Body: body, RefreshBody: checkpointRefresh})
+		res, err := svc.Checkpoint(context.Background(), feature.CheckpointOpts{WorkerRef: ref, Body: body, RefreshBody: checkpointRefresh, ExpectRemote: expect})
 		if err != nil {
 			fail(err)
 		}
@@ -99,8 +113,23 @@ func init() {
 	f.BoolVar(&checkpointDryRun, "dry-run", false, "With --auto: print the plan, change nothing")
 	f.StringVar(&checkpointBodyFrom, "body-from", "", "Replace the PR body's prose with this file (\"-\" = stdin); managed sections kept")
 	f.BoolVar(&checkpointRefresh, "refresh-body", false, "Replace the PR body's prose with WORKER.md's Goal and notes again")
+	f.StringVar(&checkpointExpect, "expect-remote", "", "Push only if the branch on origin is at this full commit id; otherwise refuse (exit 24)")
 	featureCheckpointCmd.MarkFlagsMutuallyExclusive("body-from", "refresh-body")
 	featureCmd.AddCommand(featureCheckpointCmd)
+}
+
+// checkpointExpectRemote reads --expect-remote: "" when the flag was not
+// given. Giving it an empty value is an error, so an unset variable in a
+// script cannot turn the check off, and so is combining it with --auto, which
+// commits before it could check.
+func checkpointExpectRemote(cmd *cobra.Command) (string, error) {
+	if !cmd.Flags().Changed("expect-remote") {
+		return "", nil
+	}
+	if checkpointAuto {
+		return "", fmt.Errorf("checkpoint: --auto does not take --expect-remote")
+	}
+	return feature.ParseExpectRemote(checkpointExpect)
 }
 
 // readBodyFrom returns the contents of --body-from: "" when unset, stdin for

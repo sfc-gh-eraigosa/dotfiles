@@ -188,6 +188,13 @@ design governs.
 3. `gss feature checkpoint --worker <ref>` — rebase on base, push, and
    create/update the draft PR (refreshing the stack section across the
    feature). Add `--auto` for hook/pane-close use.
+   When someone else may push to the branch (another session, a bot), add
+   `--expect-remote <sha>` with the full commit id you last saw on origin:
+   checkpoint then pushes only if the branch is still there (or at
+   the worker's own tip, so a retry after a failed PR step takes the same id),
+   and otherwise exits 24 and pushes nothing. Without it, their commit is replaced. After
+   an exit 24, fetch and look at the new commit; don't just retry with its id.
+   Not with `--auto`.
 4. `gss feature list --tree` to see the stack; `gss feature conflicts` to see
    files touched by more than one worker.
 5. When a worker is approved: `gss feature pr --ready` (promote the draft —
