@@ -3,7 +3,8 @@ name: mbo-plan
 description: >-
   Plan a new objective end-to-end in this repo's docs/mbo Management-By-Objective
   system — turn a GitHub issue or a gss draft-PR worktree into consistent
-  design/spec/plan artifacts and track it in docs/mbo/index.md. Use this whenever
+  design/spec/plan artifacts (every design with a human-readable map page: wiring
+  diagram, release switches, before/after) and track it in docs/mbo/index.md. Use this whenever
   the user wants to START planning or designing a new feature, skill, CLI, or
   service: "plan this issue", "let's design X", "spec this out", "write a plan
   for #N", "start an MBO / a design doc", or when they're working in a gss draft
@@ -64,6 +65,31 @@ Copy the relevant starter(s) from `docs/mbo/templates/` and let the routed workf
 
 - **Design** → `docs/mbo/designs/<slug>.md` (from `templates/design.md`) — only for novel /
   architectural work; skip for trivial objectives.
+- **Map** → `docs/mbo/designs/<slug>.map.html` (from `templates/map.html`) — **required with
+  every design** (operator 2026-12-04). This is the human-readable half: one page a reader
+  can take in without reading the design. The design says *why*; the map shows *what
+  connects to what and how it gets released*. Build it once the design's shape is settled,
+  and update it when the design changes. It has five sections, in this order:
+  1. **Wiring.** An inline-SVG diagram of every hop a request takes. Label each arrow with its
+     protocol, port and authentication. Below it, a connection table: hop · address · who may
+     call it · what enforces that.
+  2. **Release switches.** Every feature flag and config value that releases the work, each
+     marked new or existing, with its default. Then the numbered release order, with the
+     operator's steps marked (`class="op"`).
+  3. **Before / after.** For each existing system the design changes, draw the same boxes
+     twice, so the reader can point at the edge that appears or disappears.
+  4. **Placement.** Where each piece runs (node, cluster, account), next to what already runs
+     there.
+  5. **Roadmap fit.** How the design meets the plans around it. Mark each link as a decision
+     or a proposal. Add a 6th section for future additions once they are approved.
+  Method: load the `artifact-design` and `artifact-diagramming` skills, publish the page as a
+  private Artifact for the review conversation, and commit the same file (it needs a
+  `<!doctype html>` and charset, which the template has) beside the design. Link it from
+  the design's `Map:` header line, the `index.md` row and the design issue body. Draw only
+  what the design decides: no inventory of the whole system, and no unlabelled arrows.
+  Every name on the page must match the design (flags, stacks, Secrets). Skip it only
+  when there is nothing to draw (a one-file fix, a pure policy ADR), and say so in
+  the design. Reference: playground `docs/mbo/designs/dsh-v2.map.html`.
 - **Spec** → `docs/mbo/specs/<slug>.md` (from `templates/spec.md`) — the `brainstorming` output:
   goal, use cases, evaluation criteria per feature, verification harness.
 - **Plan** → `docs/mbo/plans/<slug>.md` (from `templates/plan.md`) — the `writing-plans` output:

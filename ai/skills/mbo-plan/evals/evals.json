@@ -42,6 +42,12 @@
       "prompt": "The spec and plan for the cache-warmup objective are approved — get it ready to execute.",
       "expected_output": "Before offering any execution handoff, creates the execution trio docs/mbo/plans/<slug>/{IMPLEMENTATION.md,TRACKING.md,TODO.md} from templates/{implementation,tracking,todo}.md — IMPLEMENTATION.md holding the per-task loop, hard rules, and a single always-current §8 kickoff prompt; TRACKING.md as the evidence ledger where a task row is done only with a commit SHA plus observed command output; TODO.md as the resumable micro-step checkbox cursor — and states that a plan without its trio is not ready to execute.",
       "files": []
+    },
+    {
+      "id": 8,
+      "prompt": "The design for the new metrics gateway is settled. Write it up so the team can see how it connects and how we turn it on.",
+      "expected_output": "Writes docs/mbo/designs/<slug>.md AND docs/mbo/designs/<slug>.map.html from templates/map.html: an inline-SVG wiring diagram with labelled arrows plus a connection table, the release switches (flags/config, new vs existing) in release order with operator steps marked, before/after for each changed system, placement, and roadmap fit marked decision vs proposal; publishes the map as a private Artifact, links it from the design Map: line and the index row.",
+      "files": []
     }
   ]
 }

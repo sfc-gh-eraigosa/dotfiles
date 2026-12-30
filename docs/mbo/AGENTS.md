@@ -19,7 +19,18 @@ issue  ──►  classify  ──►  design  ──►  spec  ──►  plan 
    actively working in. One objective = one slug (e.g. `prping`, `sdk-migration`).
 2. **Classify the task** and run the matching **skill workflow** (table below).
 3. **Design** (`mbo/designs/<slug>.md`) — for novel/architectural work; the "why & shape".
-   Skip for trivial objectives.
+   Skip for trivial objectives. **Every design ships a human-readable map**
+   (`mbo/designs/<slug>.map.html`, from `templates/map.html`; operator 2026-12-04). It is
+   one self-contained page that someone who will not read the design can follow:
+   (1) the wiring as an inline-SVG diagram with labelled arrows, plus a connection table
+   (hop, address, who may call it, what enforces that); (2) the release switches (flags
+   and config values), new or existing, in release order with the operator's steps
+   marked; (3) a before/after for each existing system the design changes; (4) placement
+   (which node or account runs each piece, next to what already runs there); (5) how it
+   fits the roadmap, with each link marked as a decision or a proposal. The map is
+   published as a private Artifact for review, and the repo copy is the durable one. The
+   only exception is a design with nothing to draw. Reference: playground
+   `docs/mbo/designs/dsh-v2.map.html`.
 4. **Spec** (`mbo/specs/<slug>.md`) — validated requirements + acceptance/eval criteria
    (produced by `superpowers:brainstorming`).
 5. **Plan** (`mbo/plans/<slug>.md`) — the TDD-ordered implementation plan
@@ -66,6 +77,7 @@ ADR may be design-only. **Always** register it in `index.md`.
   filename (legacy date-prefixed files are kept as-is; new work uses the bare slug).
 - **Templates** live in [`templates/`](./templates) — copy `design.md` / `spec.md` / `plan.md`
   to start, so every artifact has the same headers (status, relates-to, evaluation criteria…);
+  `map.html` is the starter for the design's human-readable map (pipeline step 3);
   `implementation.md` / `tracking.md` / `todo.md` are the execution-trio starters for any
   objective that reaches the build phase (pipeline step 5).
 - **One objective per PR** where practical; the PR description links its `mbo/` artifacts.

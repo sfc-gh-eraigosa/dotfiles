@@ -5,6 +5,7 @@
 - **Status:** Draft | Proposed | Approved | Superseded
 - **Relates to:** issue #<n> / PR #<n>
 - **Author(s):**
+- **Map:** [`<slug>.map.html`](./<slug>.map.html), the human-readable view (from `../templates/map.html`)
 
 ## 1. Problem / context
 What's broken or wanted, grounded in verified facts (not assumptions).
