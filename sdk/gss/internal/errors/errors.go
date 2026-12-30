@@ -61,6 +61,7 @@ var (
 	ErrPermissionMode       = stderrors.New("file permission mode or uid mismatch on a gss-owned file")
 	ErrApprovalTokenMissing = stderrors.New("approval token missing or invalid for a gated operation")
 	ErrMarkerInjection      = stderrors.New("user content contains a reserved <!-- gss:* --> marker token")
+	ErrRemoteMoved          = stderrors.New("the branch on origin is not at the expected commit")
 )
 
 // Code-slug constants. These are the strings emitted in the JSON
@@ -82,6 +83,7 @@ const (
 	CodePermissionMode       = "permission_mode"
 	CodeApprovalTokenMissing = "approval_token_missing"
 	CodeMarkerInjection      = "marker_injection"
+	CodeRemoteMoved          = "remote_moved"
 )
 
 // slugByErr is the forward (sentinel → slug) lookup. errBySlug is the
@@ -103,6 +105,7 @@ var (
 		ErrPermissionMode:       CodePermissionMode,
 		ErrApprovalTokenMissing: CodeApprovalTokenMissing,
 		ErrMarkerInjection:      CodeMarkerInjection,
+		ErrRemoteMoved:          CodeRemoteMoved,
 	}
 	errBySlug = func() map[string]error {
 		m := make(map[string]error, len(slugByErr))

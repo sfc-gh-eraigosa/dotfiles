@@ -46,6 +46,7 @@ func allSentinels() []error {
 		gerr.ErrPermissionMode,
 		gerr.ErrApprovalTokenMissing,
 		gerr.ErrMarkerInjection,
+		gerr.ErrRemoteMoved,
 	}
 }
 
@@ -67,6 +68,7 @@ var expectedCodes = map[error]int{
 	gerr.ErrPermissionMode:       21,
 	gerr.ErrApprovalTokenMissing: 22,
 	gerr.ErrMarkerInjection:      23,
+	gerr.ErrRemoteMoved:          24,
 }
 
 // expectedSlugs pins the stable code-slug strings emitted in JSON.
@@ -85,6 +87,7 @@ var expectedSlugs = map[error]string{
 	gerr.ErrPermissionMode:       "permission_mode",
 	gerr.ErrApprovalTokenMissing: "approval_token_missing",
 	gerr.ErrMarkerInjection:      "marker_injection",
+	gerr.ErrRemoteMoved:          "remote_moved",
 }
 
 // TestSentinels_DistinctAndNonNil ensures each sentinel exists and is
@@ -304,6 +307,7 @@ func TestSentinels_AllExportedErrVarsHaveCodes(t *testing.T) {
 		gerr.ErrPermissionMode,
 		gerr.ErrApprovalTokenMissing,
 		gerr.ErrMarkerInjection,
+		gerr.ErrRemoteMoved,
 	}
 	if len(canonical) != len(allSentinels()) {
 		t.Fatalf("canonical mirror len = %d, allSentinels len = %d (any new ErrX must appear in both)",

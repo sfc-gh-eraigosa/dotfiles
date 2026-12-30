@@ -730,6 +730,17 @@ neither git nor GitHub.
    <num> --body-file <tmp>` so cross-links stay accurate.
 7. Update registry with PR URL/state (sourced from `gh pr view --json …`).
 
+`--expect-remote <sha>` makes the push conditional on what the caller last saw.
+The bare lease in step 5 compares with the remote-tracking ref step 1 has just
+moved, so on its own it does not protect a commit pushed before the checkpoint.
+With the flag, gss asks origin (`git ls-remote`, because a plain fetch keeps the
+tracking ref of a deleted branch) between steps 1 and 2 and refuses if the
+branch is not at `<sha>`; the push then uses
+`--force-with-lease=<branch>:<sha>`, on the first push and on updates. Both
+refusals are `ErrRemoteMoved`, exit 24. A value that is not a full 40-character
+id is `ErrInvalidIdent`, exit 17. `--auto` refuses the flag: it commits before
+it could check.
+
 PR title comes from the first H1 of `WORKER.md` (template seeds
 `# <feature>: <purpose>`, e.g. `# parallel-worktrees: ui`).
 
@@ -1697,7 +1708,8 @@ sdk/gss/
 │       │                               #   ErrDirtyWorktree, ErrLockHeld,
 │       │                               #   ErrRegistryStale, ErrNotInWorker,
 │       │                               #   ErrPRReadyNeedsToken, ErrInvalidIdent,
-│       │                               #   ErrWrongMode, ErrConflictMarker
+│       │                               #   ErrWrongMode, ErrConflictMarker,
+│       │                               #   ErrRemoteMoved
 │       └── exitcodes.go                # stable int map; emitted on os.Exit
 ├── testdata/                           # fixtures for table-driven tests
 └── skill/

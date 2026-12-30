@@ -26,6 +26,11 @@ type CheckpointOpts struct {
 	// RefreshBody replaces the prose with WORKER.md's Goal and notes again,
 	// the same text a new PR is seeded with. `--refresh-body`.
 	RefreshBody bool
+	// ExpectRemote, when non-empty, is the full commit id origin's copy of
+	// the branch must be at. Checkpoint refuses (errors.ErrRemoteMoved) before
+	// changing anything if it is not, and the push carries the same id as its
+	// lease, so git refuses a commit that lands in between. `--expect-remote`.
+	ExpectRemote string
 }
 
 // CheckpointResult reports the outcome.
@@ -78,12 +83,24 @@ func (s *Service) runCheckpoint(ctx context.Context, ref identity.WorkerRef, reg
 	if opts.Body != "" && opts.RefreshBody {
 		return CheckpointResult{}, fmt.Errorf("checkpoint: --body-from and --refresh-body are exclusive")
 	}
+	expect := ""
+	if opts.ExpectRemote != "" {
+		var err error
+		if expect, err = ParseExpectRemote(opts.ExpectRemote); err != nil {
+			return CheckpointResult{}, err
+		}
+	}
 	feat := reg.Features[fi]
 	w := feat.Workers[wi]
 	base := w.BaseBranch
 
 	if out, err := s.Git.Run(ctx, "-C", w.Worktree, "fetch", "origin"); err != nil {
 		return CheckpointResult{}, fmt.Errorf("checkpoint: fetch: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	if expect != "" {
+		if err := s.checkExpectRemote(ctx, w, expect); err != nil {
+			return CheckpointResult{}, err
+		}
 	}
 	if out, err := s.gitRebase(ctx, w.Worktree, nil, "origin/"+base); err != nil {
 		_, _ = s.Git.Run(ctx, "-C", w.Worktree, "rebase", "--abort") // clean abort; user resolves
@@ -159,7 +176,10 @@ func (s *Service) runCheckpoint(ctx context.Context, ref identity.WorkerRef, reg
 		// post-rebase HEAD wins without a non-fast-forward error stranding
 		// the worker). --set-upstream wires up the tracking ref so the
 		// follow-up update-path push has something to compare against.
-		if out, err := s.Git.Run(ctx, "-C", w.Worktree, "push", "--force-with-lease", "--set-upstream", "origin", w.Branch); err != nil {
+		if out, err := s.Git.Run(ctx, "-C", w.Worktree, "push", leaseFlag(w.Branch, expect), "--set-upstream", "origin", w.Branch); err != nil {
+			if moved := s.movedDuringPush(ctx, w, expect, err, out); moved != nil {
+				return CheckpointResult{}, moved
+			}
 			return CheckpointResult{}, fmt.Errorf("checkpoint: push: %w: %s", err, strings.TrimSpace(string(out)))
 		}
 		pr, err := s.GH.PRCreate(ctx, gh.PRCreateOpts{Title: title, Body: body, Base: base, Head: w.Branch, Draft: true})
@@ -185,7 +205,10 @@ func (s *Service) runCheckpoint(ctx context.Context, ref identity.WorkerRef, reg
 		}
 		_ = s.GH.PREdit(ctx, pr.Number, gh.PREditOpts{Body: renderPRBody(numbered, ref, body, notes)})
 	} else {
-		if out, err := s.Git.Run(ctx, "-C", w.Worktree, "push", "--force-with-lease", "origin", w.Branch); err != nil {
+		if out, err := s.Git.Run(ctx, "-C", w.Worktree, "push", leaseFlag(w.Branch, expect), "origin", w.Branch); err != nil {
+			if moved := s.movedDuringPush(ctx, w, expect, err, out); moved != nil {
+				return CheckpointResult{}, moved
+			}
 			return CheckpointResult{}, fmt.Errorf("checkpoint: force-push: %w: %s", err, strings.TrimSpace(string(out)))
 		}
 		if err := s.GH.PREdit(ctx, prNumber(w.PRURL), gh.PREditOpts{Base: base, Body: body}); err != nil {

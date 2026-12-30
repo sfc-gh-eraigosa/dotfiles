@@ -33,6 +33,10 @@ const (
 	ExitPermissionMode       = 21
 	ExitApprovalTokenMissing = 22
 	ExitMarkerInjection      = 23
+
+	// A push that named the commit it expected on origin (checkpoint
+	// --expect-remote) found another one, or no branch.
+	ExitRemoteMoved = 24
 )
 
 // Codes is the sentinel → exit-code lookup. It is exported so tests
@@ -53,6 +57,7 @@ var Codes = map[error]int{
 	ErrPermissionMode:       ExitPermissionMode,
 	ErrApprovalTokenMissing: ExitApprovalTokenMissing,
 	ErrMarkerInjection:      ExitMarkerInjection,
+	ErrRemoteMoved:          ExitRemoteMoved,
 }
 
 // ExitCode walks err's wrap chain looking for a known sentinel and

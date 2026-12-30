@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	stderrors "errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -40,9 +42,50 @@ func TestReadBodyFrom(t *testing.T) {
 }
 
 func TestCheckpointBodyFlagsRegistered(t *testing.T) {
-	for _, name := range []string{"body-from", "refresh-body"} {
+	for _, name := range []string{"body-from", "refresh-body", "expect-remote"} {
 		if featureCheckpointCmd.Flags().Lookup(name) == nil {
 			t.Errorf("checkpoint has no --%s flag", name)
 		}
+	}
+}
+
+// TestCheckpointHelperProcess is not a test: TestCheckpointExpectRemoteUsage
+// runs it as the gss binary.
+func TestCheckpointHelperProcess(t *testing.T) {
+	args := os.Getenv("GSS_TEST_CHECKPOINT_ARGS")
+	if args == "" {
+		t.Skip("helper process")
+	}
+	rootCmd.SetArgs(append([]string{"feature", "checkpoint"}, strings.Split(args, "|")...))
+	Execute()
+}
+
+// A value or a combination checkpoint cannot honour ends the command before it
+// reads the registry or runs git (HOME and the directory are empty here).
+func TestCheckpointExpectRemoteUsage(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	for name, c := range map[string]struct {
+		args, want string
+		code       int
+	}{
+		"short":  {"--expect-remote=abc1234", "40-character", 17},
+		"empty":  {"--expect-remote=", "40-character", 17},
+		"branch": {"--expect-remote|main", "40-character", 17},
+		"auto":   {"--auto|--expect-remote|" + sha, "--auto does not take --expect-remote", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			p := exec.Command(os.Args[0], "-test.run=^TestCheckpointHelperProcess$")
+			p.Dir = dir
+			p.Env = append(os.Environ(), "HOME="+dir, "XDG_CONFIG_HOME="+dir, "GSS_TEST_CHECKPOINT_ARGS="+c.args)
+			out, err := p.CombinedOutput()
+			var ee *exec.ExitError
+			if !stderrors.As(err, &ee) || ee.ExitCode() != c.code {
+				t.Fatalf("err = %v, want exit %d\n%s", err, c.code, out)
+			}
+			if !strings.Contains(string(out), c.want) {
+				t.Errorf("output lacks %q:\n%s", c.want, out)
+			}
+		})
 	}
 }
