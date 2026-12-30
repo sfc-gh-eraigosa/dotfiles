@@ -42,53 +42,71 @@ func (s *Service) remoteBranch(ctx context.Context, worktree, branch string) (st
 	return "", nil
 }
 
-// checkExpectRemote refuses when origin's copy of the worker's branch is not
-// at expect. It runs before checkpoint changes anything.
-func (s *Service) checkExpectRemote(ctx context.Context, w registry.Worker, expect string) error {
+// ownTip is the worker's local branch, the commit a push would send.
+func (s *Service) ownTip(ctx context.Context, w registry.Worker) (string, error) {
+	return s.gitOut(ctx, w.Worktree, "rev-parse", "refs/heads/"+w.Branch)
+}
+
+// checkExpectRemote decides, before checkpoint changes anything, whether it
+// may replace origin's copy of the worker's branch, and returns the commit the
+// push's lease must name. That is expect, or the worker's own tip when origin
+// is already there: an earlier checkpoint pushed it and then failed in its PR
+// step, so the caller retries with the id it had, and a push can lose nobody's
+// commit. Anywhere else is errors.ErrRemoteMoved.
+func (s *Service) checkExpectRemote(ctx context.Context, w registry.Worker, expect string) (string, error) {
 	now, err := s.remoteBranch(ctx, w.Worktree, w.Branch)
 	if err != nil {
-		return fmt.Errorf("checkpoint: --expect-remote: %w", err)
+		return "", fmt.Errorf("checkpoint: --expect-remote: %w", err)
 	}
 	if now == expect {
-		return nil
+		return now, nil
 	}
-	return fmt.Errorf("checkpoint: %w: expected origin/%s at %s, but %s; nothing was changed",
+	if now != "" {
+		if own, err := s.ownTip(ctx, w); err == nil && own == now {
+			return now, nil
+		}
+	}
+	return "", fmt.Errorf("checkpoint: %w: expected origin/%s at %s, but %s; nothing was changed",
 		errors.ErrRemoteMoved, w.Branch, expect, describeRemote(now))
 }
 
-// leaseFlag is the push's --force-with-lease. With an expectation it names
-// the commit; without one git compares against the remote-tracking ref, which
-// checkpoint's own fetch has just moved.
-func leaseFlag(branch, expect string) string {
-	if expect == "" {
+// leaseFlag is the push's --force-with-lease. With a lease from
+// checkExpectRemote it names the commit; without one git compares against the
+// remote-tracking ref, which checkpoint's own fetch has just moved.
+func leaseFlag(branch, lease string) string {
+	if lease == "" {
 		return "--force-with-lease"
 	}
-	return "--force-with-lease=" + branch + ":" + expect
+	return "--force-with-lease=" + branch + ":" + lease
 }
 
-// movedDuringPush turns a failed push into ErrRemoteMoved when the branch on
-// origin left expect after the check above, and returns nil for any other
-// failure (a hook, the network). Git words the refusal differently depending
-// on when the other push landed, so origin is asked again rather than relying
-// on the text alone.
-func (s *Service) movedDuringPush(ctx context.Context, w registry.Worker, expect string, pushErr error, out []byte) error {
-	if expect == "" {
-		return nil
+// pushFailed is the error for a failed push; what names the push in it. With a
+// lease from checkExpectRemote it first asks origin where the branch is. At
+// the worker's own tip the push is done (it landed and then lost its
+// connection), and the result is nil. Somewhere other than the lease, somebody
+// else pushed: errors.ErrRemoteMoved. Git words that refusal differently
+// depending on when the other push landed, so its text alone is not enough.
+func (s *Service) pushFailed(ctx context.Context, w registry.Worker, lease, what string, pushErr error, out []byte) error {
+	detail := strings.TrimSpace(string(out))
+	failed := fmt.Errorf("checkpoint: %s: %w: %s", what, pushErr, detail)
+	if lease == "" {
+		return failed
 	}
 	where := "it is at another commit now"
-	moved := strings.Contains(string(out), "(stale info)")
-	if now, err := s.remoteBranch(ctx, w.Worktree, w.Branch); err == nil && now != expect {
-		// A push that reached origin and then lost its connection also
-		// fails, with origin at our own commit: nobody else moved it.
-		if own, err := s.gitOut(ctx, w.Worktree, "rev-parse", "refs/heads/"+w.Branch); err != nil || own != now {
+	moved := strings.Contains(detail, "(stale info)")
+	if now, err := s.remoteBranch(ctx, w.Worktree, w.Branch); err == nil {
+		if own, err := s.ownTip(ctx, w); err == nil && own == now {
+			return nil
+		}
+		if now != lease {
 			moved, where = true, describeRemote(now)
 		}
 	}
 	if !moved {
-		return nil
+		return failed
 	}
 	return fmt.Errorf("checkpoint: %w: expected origin/%s at %s, but %s; nothing was pushed and the PR was not touched (the worktree is already rebased on its base): %w: %s",
-		errors.ErrRemoteMoved, w.Branch, expect, where, pushErr, strings.TrimSpace(string(out)))
+		errors.ErrRemoteMoved, w.Branch, lease, where, pushErr, detail)
 }
 
 func describeRemote(sha string) string {

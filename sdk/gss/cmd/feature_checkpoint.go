@@ -38,11 +38,13 @@ and notes again). The gss-managed stack and feature-notes sections are
 re-rendered either way.
 
 --expect-remote <sha> pushes only if the branch on origin is still at that
-commit (full 40-character id). If it is not, or the branch is gone, checkpoint
-refuses before the rebase and changes nothing; if somebody pushes while it is
-running, git refuses the push and the branch and PR stay as they are. Both
-exit 24. Without it, checkpoint replaces whatever its own fetch found. Not
-available with --auto.`,
+commit (full 40-character id). The worker's own local tip is accepted too, so a
+checkpoint that pushed and then failed on the PR can be retried with the same
+id. If the branch is anywhere else, or gone, checkpoint refuses before the
+rebase and changes nothing; if somebody pushes while it is running, git refuses
+the push and the branch and PR stay as they are. Both exit 24. Without the
+flag, checkpoint replaces whatever its own fetch found. Not available with
+--auto.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		expect, err := checkpointExpectRemote(cmd)
 		if err != nil {

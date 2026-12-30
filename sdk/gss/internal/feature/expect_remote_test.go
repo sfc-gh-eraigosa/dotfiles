@@ -24,6 +24,7 @@ type recordingRunner struct {
 	inner  git.Runner
 	calls  [][]string
 	before func(sub string)
+	after  func(sub string, out []byte, err error) ([]byte, error)
 }
 
 // Run implements git.Runner. gss composes calls as ("-C", dir, sub, …).
@@ -33,7 +34,11 @@ func (r *recordingRunner) Run(ctx context.Context, name string, args ...string) 
 	if r.before != nil && len(call) > 2 {
 		r.before(call[2])
 	}
-	return r.inner.Run(ctx, name, args...)
+	out, err := r.inner.Run(ctx, name, args...)
+	if r.after != nil && len(call) > 2 {
+		return r.after(call[2], out, err)
+	}
+	return out, err
 }
 
 func (r *recordingRunner) ran(sub string) []string {
@@ -150,7 +155,9 @@ func TestCheckpoint_ExpectRemoteMatches(t *testing.T) {
 		head := gitIn(t, e.wt, "rev-parse", "HEAD")
 		assert.Equal(t, head, e.remote(erBranch), "the rebased commit is on origin")
 		assert.Contains(t, strings.Join(e.run.ran("push"), " "), "--force-with-lease="+erBranch+":"+e.seen)
-		// The next one expects what this one left; the old id is now refused.
+		// The next one expects what this one left. With new local work, the old
+		// id is refused.
+		e.commit(e.wt, "more.txt")
 		_, err = e.checkpoint(e.seen)
 		assertNames(t, err, e.seen, head)
 		_, err = e.checkpoint(strings.ToUpper(head))
@@ -296,4 +303,116 @@ func TestCheckpoint_WithoutExpectRemoteUnchanged(t *testing.T) {
 	assert.True(t, strings.HasPrefix(err.Error(), "checkpoint: force-push: exit status 1: "), err)
 	var ee *exec.ExitError
 	assert.True(t, stderrors.As(err, &ee))
+}
+
+// failPRStep makes the next GitHub write of a checkpoint fail, after its push.
+func (e *expectEnv) failPRStep(withPR bool) {
+	verb := ghfake.VerbPRCreate
+	if withPR {
+		verb = ghfake.VerbPREdit
+	}
+	e.gh.ScriptError(verb, stderrors.New("github is down"))
+}
+
+// eachRetry gives f a worker whose first checkpoint pushed and then failed in
+// its PR step, so only gss moved the branch; pushed is where it left it.
+func eachRetry(t *testing.T, f func(t *testing.T, e *expectEnv, pushed string)) {
+	for name, withPR := range map[string]bool{"PREdit": true, "PRCreate": false} {
+		t.Run(name, func(t *testing.T) {
+			e := newExpectEnv(t, withPR)
+			e.failPRStep(withPR)
+			_, err := e.checkpoint(e.seen)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "github is down")
+			pushed := gitIn(t, e.wt, "rev-parse", "HEAD")
+			assert.Equal(t, pushed, e.remote(erBranch), "the first checkpoint did push")
+			e.run.calls = nil
+			f(t, e, pushed)
+		})
+	}
+}
+
+// The caller retries with the id it had: the branch is at the worker's own
+// tip, so there is nobody's commit to lose.
+func TestCheckpoint_ExpectRemoteRetryAfterFailedPRStep(t *testing.T) {
+	eachRetry(t, func(t *testing.T, e *expectEnv, pushed string) {
+		res, err := e.checkpoint(e.seen)
+		require.NoError(t, err)
+		assert.True(t, res.PRURL != "", "the PR step ran")
+		assert.Equal(t, pushed, e.remote(erBranch))
+	})
+}
+
+// The same with main moved on, so the retry rebases and really pushes.
+func TestCheckpoint_ExpectRemoteRetryRebasesAgain(t *testing.T) {
+	eachRetry(t, func(t *testing.T, e *expectEnv, pushed string) {
+		e.commit(e.main, "base2.txt")
+		gitIn(t, e.main, "push", "origin", "main")
+		_, err := e.checkpoint(e.seen)
+		require.NoError(t, err)
+		head := gitIn(t, e.wt, "rev-parse", "HEAD")
+		assert.False(t, head == pushed, "rebased again")
+		assert.Equal(t, head, e.remote(erBranch))
+		assert.Contains(t, strings.Join(e.run.ran("push"), " "), "--force-with-lease="+erBranch+":"+pushed)
+	})
+}
+
+// On a retry, a commit that is neither the caller's nor the worker's still
+// refuses.
+func TestCheckpoint_ExpectRemoteRetryThirdCommit(t *testing.T) {
+	eachRetry(t, func(t *testing.T, e *expectEnv, pushed string) {
+		gitIn(t, e.other, "pull", "-q", "--rebase", "origin", erBranch)
+		gitIn(t, e.other, "reset", "-q", "--hard", "origin/"+erBranch)
+		theirs := e.otherPush()
+		_, err := e.checkpoint(e.seen)
+		assertNames(t, err, e.seen, theirs, "nothing was changed")
+		assert.Equal(t, theirs, e.remote(erBranch))
+		assert.Equal(t, pushed, gitIn(t, e.wt, "rev-parse", "HEAD"))
+	})
+}
+
+// A commit that lands between the check and the push of such a retry is
+// refused by the lease, which names the tip the check found.
+func TestCheckpoint_ExpectRemoteRetryMovedBeforePush(t *testing.T) {
+	eachRetry(t, func(t *testing.T, e *expectEnv, pushed string) {
+		e.commit(e.main, "base2.txt")
+		gitIn(t, e.main, "push", "origin", "main")
+		gitIn(t, e.other, "fetch", "-q", "origin")
+		gitIn(t, e.other, "reset", "-q", "--hard", "origin/"+erBranch)
+		var theirs string
+		e.run.before = func(sub string) {
+			if sub == "push" && theirs == "" {
+				theirs = e.otherPush()
+			}
+		}
+		_, err := e.checkpoint(e.seen)
+		assertNames(t, err, pushed, theirs, "nothing was pushed")
+		assert.Equal(t, theirs, e.remote(erBranch), "their commit survives")
+	})
+}
+
+// A push that reached origin and then lost its connection is done: the PR
+// step still runs. Without the flag it stays the failure it was.
+func TestCheckpoint_ExpectRemotePushLandedButDropped(t *testing.T) {
+	eachPath(t, func(t *testing.T, e *expectEnv) {
+		dropped := stderrors.New("exit status 128")
+		e.run.after = func(sub string, out []byte, err error) ([]byte, error) {
+			if sub == "push" && err == nil {
+				return []byte("the remote end hung up unexpectedly"), dropped
+			}
+			return out, err
+		}
+		res, err := e.checkpoint(e.seen)
+		require.NoError(t, err)
+		assert.Equal(t, gitIn(t, e.wt, "rev-parse", "HEAD"), e.remote(erBranch))
+		assert.True(t, res.PRURL != "", "the PR step ran")
+		wrote := false
+		for _, c := range e.gh.Calls() {
+			wrote = wrote || c.Verb == ghfake.VerbPRCreate || c.Verb == ghfake.VerbPREdit
+		}
+		assert.True(t, wrote, "the PR was written")
+
+		_, err = e.checkpoint("")
+		assert.True(t, stderrors.Is(err, dropped), "without the flag", err)
+	})
 }

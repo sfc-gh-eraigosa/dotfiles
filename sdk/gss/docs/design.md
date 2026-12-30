@@ -735,9 +735,12 @@ The bare lease in step 5 compares with the remote-tracking ref step 1 has just
 moved, so on its own it does not protect a commit pushed before the checkpoint.
 With the flag, gss asks origin (`git ls-remote`, because a plain fetch keeps the
 tracking ref of a deleted branch) between steps 1 and 2 and refuses if the
-branch is not at `<sha>`; the push then uses
-`--force-with-lease=<branch>:<sha>`, on the first push and on updates. Both
-refusals are `ErrRemoteMoved`, exit 24. A value that is not a full 40-character
+branch is neither at `<sha>` nor at the worker's own local tip. The second case
+is a retry: an earlier checkpoint pushed and then failed on the PR, so no other
+commit can be lost. The push then uses `--force-with-lease=<branch>:<commit>`
+with the commit found there, on the first push and on updates. If a push fails
+but origin is at the worker's tip, it landed, and checkpoint goes on to the PR.
+Both refusals are `ErrRemoteMoved`, exit 24. A value that is not a full 40-character
 id is `ErrInvalidIdent`, exit 17. `--auto` refuses the flag: it commits before
 it could check.
 
