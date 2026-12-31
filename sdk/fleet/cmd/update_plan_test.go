@@ -324,6 +324,7 @@ func TestDiscoverySkipsAnUnsafeCandidateInsteadOfFailing(t *testing.T) {
 	// the user named that file — but a DISCOVERED one must not take the whole
 	// command down: discovery is an offer, so an unsafe candidate is skipped
 	// (with a warning) and the search carries on.
+	groupSays(t, false, "group dev has other members (bob)") // a shared group: the 664 file is unsafe on any host
 	repo := t.TempDir()
 	unsafe := filepath.Join(repo, "fleet.yaml")
 	writePlan(t, unsafe, "unsafe")

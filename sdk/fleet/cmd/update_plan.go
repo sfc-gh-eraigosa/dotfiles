@@ -241,6 +241,31 @@ func fileTrust(fi os.FileInfo) (fileTrustResult, os.FileMode) {
 	return trustOK, fi.Mode().Perm()
 }
 
+// planTrust is fileTrust for a plan file, with one case added: a file that is
+// group-writable and not world-writable is trusted when its group is provably
+// the owner's own private group (plan_group.go), which is how git leaves a
+// tracked plan under umask 002. The owner check still applies. why is set
+// when group write was the only problem and the group could not be shown
+// private.
+func planTrust(fi os.FileInfo) (trust fileTrustResult, mode os.FileMode, why string) {
+	trust, mode = fileTrust(fi)
+	if trust != trustWritable || mode&0o002 != 0 {
+		return trust, mode, ""
+	}
+	uid, ok := checkOwner(fi)
+	if !ok {
+		return trustUnverifiable, mode, ""
+	}
+	if uid != os.Getuid() {
+		return trustForeign, mode, ""
+	}
+	private, reason := groupWriteIsOwnerOnly(fi)
+	if private {
+		return trustOK, mode, ""
+	}
+	return trustWritable, mode, reason
+}
+
 // readPlanFile stats, validates ownership/mode, reads, and parses one plan
 // file. note, when non-empty, is appended to the recorded Source (e.g. the
 // gff fallback note) on one line.
@@ -249,8 +274,12 @@ func readPlanFile(path, note string) (updplan.Plan, error) {
 	if err != nil {
 		return updplan.Plan{}, fmt.Errorf("loadPlan: %s: %w", path, err)
 	}
-	switch trust, mode := fileTrust(fi); trust {
+	trust, mode, why := planTrust(fi)
+	switch trust {
 	case trustWritable:
+		if why != "" {
+			return updplan.Plan{}, fmt.Errorf("loadPlan: %s: refusing a group/world-writable plan file (mode %v) — a plan file is executable config; group write is accepted only for the owner's own private group, and %s", path, mode, why)
+		}
 		return updplan.Plan{}, fmt.Errorf("loadPlan: %s: refusing a group/world-writable plan file (mode %v) — a plan file is executable config", path, mode)
 	case trustUnverifiable:
 		return updplan.Plan{}, fmt.Errorf("loadPlan: %s: could not verify file ownership on this platform, refusing", path)
