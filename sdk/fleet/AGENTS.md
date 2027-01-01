@@ -139,7 +139,8 @@ I/O are all injected), so the decision surface is unit-tested without opening a 
   `TestWorkstationStepIsNotAHostStep`.
 - **`run:` is verbatim — the plan file is executable config.** A run step is `cd <path> &&
   <run>` with the operator's text unquoted and unfiltered; the guards are elsewhere: the file
-  must be owned by the current uid and not group/world-writable or `loadPlan` refuses it, and
+  must be owned by the current uid and writable by nobody else (group write passes only for
+  the owner's own private group, see the `664` note further down) or `loadPlan` refuses it, and
   `--dry-run` prints every effective script (the exact wire) while touching no runner at all.
   Everything ELSE interpolated into a remote string is allowlisted (`ValidRef`, `ValidPath`,
   `ValidRepoName`, `ValidURL`, `ValidHostname`, `ValidSHA`) and every builder re-validates,
@@ -1026,10 +1027,19 @@ I/O are all injected), so the decision surface is unit-tested without opening a 
   zero prompts), G5 (TUI lanes), G6 (clean feature-branch round-trip), G7 (carry
   round-trip), G8 (carry conflict keeps the stash) and G9 (forced 255 retried with backoff)
   need a host it is safe to mutate. Do not describe those as run.
-- **The tracked `repo` plan can be refused as group-writable on a fresh clone.** git stores
+- **A `664` plan loads only where the group is provably the owner's alone.** git stores
   only the exec bit, so `opt/etc/fleet/fleet.yaml` comes out `664` under umask `002`
-  (Ubuntu's default) and `loadPlan` refuses it — by design, the mode check IS the trust
-  boundary for verbatim `run:`. `chmod g-w` it once; do not weaken the check.
+  (Debian's and Ubuntu's default) at every clone and every pull that changes it. The mode
+  check IS the trust boundary for verbatim `run:`, so it is not relaxed: `planTrust`
+  (`cmd/update_plan.go`) accepts group write only when `privateGroupVerdict`
+  (`cmd/plan_group.go`) can show the group has no member but the owner: Linux, `nsswitch`
+  account and group sources limited to `files`/`systemd`, the group is the owner's primary
+  group, no other member, no other account with it as primary group. Every lookup failure
+  refuses, world write always refuses, and `vault.yaml` keeps the strict rule
+  (`fileTrust`). Do not widen the list of sources or skip a lookup to make a host pass;
+  on a host that is refused, `chmod g-w` is still the fix. Pinned by
+  `TestPrivateGroupVerdict`, `TestPlanFileGroupWritable*`, `TestPlanFileWorldWritableNeverAsksAboutTheGroup`,
+  `TestVaultConfigStaysStrictAboutGroupWrite`.
 - **The interactive step's `retry=` in `--dry-run` is the merged plan value, not what will
   happen**: the executor forces one attempt for any interactive step regardless (see the
   invariant above).

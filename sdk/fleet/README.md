@@ -789,8 +789,16 @@ gff is **fail-open** here: gff missing, a key unknown, a bad selection — all b
 enabled + `home`, with the reason appended to the `plan:` line. Lookups are scoped to
 the `--repo` checkout's live feature file, never the current directory.
 
-A plan file that is present must be **owned by you and not group- or world-writable**,
-or `fleet update` refuses it. That is the whole trust boundary: `run:` is executed
+A plan file that is present must be **owned by you and writable by nobody else**, or
+`fleet update` refuses it. World write is always refused. Group write is accepted in one
+case only: the group is provably yours alone. That means a Linux host whose accounts all
+come from sources that can be listed in full (`files` and `systemd` in `nsswitch.conf`),
+where the file's group is your primary group, has no other member, and is no other
+account's primary group. That is the user-private group Debian, Ubuntu and Raspberry Pi
+OS give every user, and it is why git leaves a tracked plan `664` there. Anything that
+cannot be shown (macOS, an LDAP or sssd directory, a shared group, a failed lookup) is
+refused, and the message says which. It is checked on every load, so a group that gains a
+member is refused the next time. That is the whole trust boundary: `run:` is executed
 verbatim, exactly as written — it is not quoted, filtered or inspected, because a
 plan file is executable config in the same sense a Makefile is. What protects you is
 who can write the file, and `--dry-run`, which prints the exact bytes that would go
